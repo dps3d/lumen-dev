@@ -429,10 +429,9 @@ export class DatabaseRepository {
       targetFolder = targetFolder.slice(0, -1);
     }
 
-    // escaping regex special characters with a backslash
     const sourceRegex = '^' + sourceFolder.replaceAll(/[-[\]{}()*+?.,\\^$|#\s]/g, String.raw`\$&`);
-    const source = sql.raw(`'${sourceRegex}'`);
-    const target = sql.lit(targetFolder);
+    const source = sql<string>`${sourceRegex}`;
+    const target = sql<string>`${targetFolder}`;
 
     await this.db.transaction().execute(async (tx) => {
       await tx

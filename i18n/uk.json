@@ -2416,10 +2416,14 @@
   "lumen_no_videos": "Відео ще немає — завантаж перше відео",
   "lumen_original_file": "Оригінал",
   "lumen_original_size": "Розмір оригіналу",
+  "lumen_pin_inspector": "Закріпити фото в інспекторі",
   "lumen_show_inspector": "Показати інспектор фото",
   "lumen_switch_to_cinema": "Перемкнути у режим Cinema (OLED на весь екран)",
   "lumen_switch_to_studio": "Перемкнути у режим Studio (3 колонки + інспектор)",
   "lumen_toggle_inspector": "Перемкнути інспектор фото",
   "lumen_toggle_sidebar": "Показати / сховати меню",
-  "lumen_unnamed_person": "Без імені"
+  "lumen_trash_confirm_prompt": "Перемістити цей елемент у кошик? Пізніше його можна буде відновити.",
+  "lumen_trash_confirm_title": "Перемістити в кошик?",
+  "lumen_unnamed_person": "Без імені",
+  "lumen_unpin_inspector": "Відкріпити фото"
 }

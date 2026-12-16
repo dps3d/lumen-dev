@@ -1,26 +1,38 @@
 <script lang="ts">
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-  import { getAssetInfoQuery } from '#lib/queries/asset.query.ts';
-  import { createQuery } from '#lib/queries/client.ts';
-  import { handleDownloadAsset } from '#lib/services/asset.service.ts';
+  import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+  import AssetDeleteConfirmModal from '#lib/modals/AssetDeleteConfirmModal.svelte';
+  import { deleteAssetsMutation, getAssetInfoQuery, updateAssetsMutation } from '#lib/queries/asset.query.ts';
+  import { createQuery, executeMutation, queryClient } from '#lib/queries/client.ts';
+  import { restoreAssetsMutation } from '#lib/queries/trash.query.ts';
+  import { Route } from '#lib/route.ts';
+  import { handleDownloadAsset, handleFavoriteAssets } from '#lib/services/asset.service.ts';
   import { lumenUiStore } from '#lib/stores/lumen-ui.svelte.ts';
   import { locale } from '#lib/stores/preferences.store.ts';
   import { getAssetMediaUrl, handlePromiseError } from '#lib/utils.ts';
   import { getByteUnitString } from '#lib/utils/byte-units.ts';
   import { navigate } from '#lib/utils/navigation.ts';
-  import { AssetMediaSize } from '@immich/sdk';
-  import { Button, Icon, IconButton } from '@immich/ui';
+  import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
+  import { AssetMediaSize, AssetVisibility } from '@immich/sdk';
+  import { Button, Icon, IconButton, modalManager, toastManager } from '@immich/ui';
   import {
+    mdiArchiveArrowDownOutline,
+    mdiArchiveArrowUpOutline,
     mdiArrowExpand,
     mdiCalendarClock,
     mdiCameraOutline,
     mdiClose,
     mdiDownload,
     mdiHeart,
+    mdiHeartOutline,
+    mdiHistory,
     mdiImageOutline,
     mdiMapMarkerOutline,
+    mdiPin,
+    mdiPinOutline,
     mdiTagOutline,
+    mdiTrashCanOutline,
   } from '@mdi/js';
   import { DateTime } from 'luxon';
   import { t } from 'svelte-i18n';
@@ -66,6 +78,83 @@
   const extBadge = $derived(
     asset?.originalFileName?.split('.').pop()?.toUpperCase() ?? asset?.type ?? '',
   );
+
+  const isOwner = $derived(Boolean(asset && authManager.authenticated && asset.ownerId === authManager.user.id));
+  const isArchived = $derived(asset?.visibility === AssetVisibility.Archive);
+  const mapHref = $derived(
+    exif?.latitude != null && exif?.longitude != null
+      ? Route.map({ zoom: 12, lat: exif.latitude, lng: exif.longitude })
+      : null,
+  );
+
+  const onToggleFavorite = async () => {
+    if (!asset) {
+      return;
+    }
+    await handleFavoriteAssets([toTimelineAsset(asset)], !asset.isFavorite);
+    await queryClient.invalidateQueries({ queryKey: getAssetInfoQuery({ ...authManager.params, id: asset.id }).queryKey });
+  };
+
+  const onToggleArchive = async () => {
+    if (!asset) {
+      return;
+    }
+    const nextVisibility = isArchived ? AssetVisibility.Timeline : AssetVisibility.Archive;
+    await executeMutation(
+      () =>
+        updateAssetsMutation({
+          error: { toast: 'errors.unable_to_archive_unarchive', values: { archived: !isArchived } },
+        }),
+      [{ assetBulkUpdateDto: { ids: [asset.id], visibility: nextVisibility } }],
+    );
+    toastManager.primary(isArchived ? $t('unarchive') : $t('archive'));
+    await queryClient.invalidateQueries({ queryKey: getAssetInfoQuery({ ...authManager.params, id: asset.id }).queryKey });
+  };
+
+  const onMoveToTrash = async () => {
+    if (!asset) {
+      return;
+    }
+    const id = asset.id;
+    const isPermanent = Boolean(asset.isTrashed);
+
+    const confirmed = isPermanent
+      ? await modalManager.show(AssetDeleteConfirmModal, { size: 1 })
+      : await modalManager.showDialog({
+          title: $t('lumen_trash_confirm_title'),
+          prompt: $t('lumen_trash_confirm_prompt'),
+          confirmText: $t('delete'),
+          confirmColor: 'danger',
+        });
+
+    if (!confirmed) {
+      return;
+    }
+
+    await executeMutation(deleteAssetsMutation, [{ assetBulkDeleteDto: { ids: [id], force: isPermanent } }]);
+    if (lumenUiStore.lastInspectedAssetId === id) {
+      lumenUiStore.lastInspectedAssetId = null;
+      lumenUiStore.inspectorPinned = false;
+    }
+    toastManager.primary(isPermanent ? $t('delete') : $t('trash'));
+  };
+
+  const onRestoreFromTrash = async () => {
+    if (!asset) {
+      return;
+    }
+    const id = asset.id;
+    await executeMutation(restoreAssetsMutation, [{ bulkIdsDto: { ids: [id] } }], {
+      onSuccess: () => {
+        eventManager.emit('AssetsRestore', [id]);
+        if (lumenUiStore.lastInspectedAssetId === id) {
+          lumenUiStore.lastInspectedAssetId = null;
+          lumenUiStore.inspectorPinned = false;
+        }
+        toastManager.primary($t('restore'));
+      },
+    });
+  };
 </script>
 
 <aside
@@ -85,16 +174,28 @@
         </span>
       {/if}
     </div>
-    <IconButton
-      shape="round"
-      size="small"
-      variant="ghost"
-      color="secondary"
-      icon={mdiClose}
-      title={$t('lumen_hide_inspector')}
-      aria-label={$t('lumen_hide_inspector')}
-      onclick={() => lumenUiStore.toggleInspector()}
-    />
+    <div class="flex items-center gap-0.5">
+      <IconButton
+        shape="round"
+        size="small"
+        variant="ghost"
+        color={lumenUiStore.inspectorPinned ? 'primary' : 'secondary'}
+        icon={lumenUiStore.inspectorPinned ? mdiPin : mdiPinOutline}
+        title={lumenUiStore.inspectorPinned ? $t('lumen_unpin_inspector') : $t('lumen_pin_inspector')}
+        aria-label={lumenUiStore.inspectorPinned ? $t('lumen_unpin_inspector') : $t('lumen_pin_inspector')}
+        onclick={() => lumenUiStore.toggleInspectorPin()}
+      />
+      <IconButton
+        shape="round"
+        size="small"
+        variant="ghost"
+        color="secondary"
+        icon={mdiClose}
+        title={$t('lumen_hide_inspector')}
+        aria-label={$t('lumen_hide_inspector')}
+        onclick={() => lumenUiStore.toggleInspector()}
+      />
+    </div>
   </div>
 
   {#if asset}
@@ -134,6 +235,64 @@
         </div>
         </button>
       </div>
+
+      <!-- Quick Organize Actions (Favorite / Archive / Trash or Restore / Delete in Trash) -->
+      {#if isOwner}
+        {#if asset.isTrashed}
+          <div class="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onclick={() => handlePromiseError(onRestoreFromTrash())}
+              title={$t('restore')}
+              class="flex items-center justify-center gap-1 rounded-md border border-gray-200 bg-gray-50 py-1.5 font-medium text-immich-primary transition hover:bg-gray-100 dark:border-[#262a2f] dark:bg-[#1c1f24] dark:text-immich-dark-primary dark:hover:bg-[#252930]"
+            >
+              <Icon icon={mdiHistory} size="15" />
+              <span class="truncate">{$t('restore')}</span>
+            </button>
+            <button
+              type="button"
+              onclick={() => handlePromiseError(onMoveToTrash())}
+              title={$t('delete')}
+              class="flex items-center justify-center gap-1 rounded-md border border-gray-200 bg-gray-50 py-1.5 font-medium text-red-600 transition hover:bg-red-50 dark:border-[#262a2f] dark:bg-[#1c1f24] dark:text-red-400 dark:hover:bg-red-950/40"
+            >
+              <Icon icon={mdiTrashCanOutline} size="15" />
+              <span class="truncate">{$t('delete')}</span>
+            </button>
+          </div>
+        {:else}
+          <div class="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onclick={() => handlePromiseError(onToggleFavorite())}
+              title={asset.isFavorite ? $t('unfavorite') : $t('favorite')}
+              class="flex items-center justify-center gap-1 rounded-md border border-gray-200 bg-gray-50 py-1.5 font-medium transition hover:bg-gray-100 dark:border-[#262a2f] dark:bg-[#1c1f24] dark:hover:bg-[#252930] {asset.isFavorite
+                ? 'text-rose-500 dark:text-rose-400'
+                : ''}"
+            >
+              <Icon icon={asset.isFavorite ? mdiHeart : mdiHeartOutline} size="15" />
+              <span class="truncate">{$t('favorite')}</span>
+            </button>
+            <button
+              type="button"
+              onclick={() => handlePromiseError(onToggleArchive())}
+              title={isArchived ? $t('unarchive') : $t('archive')}
+              class="flex items-center justify-center gap-1 rounded-md border border-gray-200 bg-gray-50 py-1.5 font-medium transition hover:bg-gray-100 dark:border-[#262a2f] dark:bg-[#1c1f24] dark:hover:bg-[#252930]"
+            >
+              <Icon icon={isArchived ? mdiArchiveArrowUpOutline : mdiArchiveArrowDownOutline} size="15" />
+              <span class="truncate">{isArchived ? $t('unarchive') : $t('archive')}</span>
+            </button>
+            <button
+              type="button"
+              onclick={() => handlePromiseError(onMoveToTrash())}
+              title={$t('delete')}
+              class="flex items-center justify-center gap-1 rounded-md border border-gray-200 bg-gray-50 py-1.5 font-medium text-red-600 transition hover:bg-red-50 dark:border-[#262a2f] dark:bg-[#1c1f24] dark:text-red-400 dark:hover:bg-red-950/40"
+            >
+              <Icon icon={mdiTrashCanOutline} size="15" />
+              <span class="truncate">{$t('trash')}</span>
+            </button>
+          </div>
+        {/if}
+      {/if}
 
       <!-- Quick File Specs -->
       <div class="grid grid-cols-2 gap-2">
@@ -187,10 +346,20 @@
         {/if}
 
         {#if locationText}
-          <div class="flex items-start gap-2.5">
-            <Icon icon={mdiMapMarkerOutline} size="16" class="mt-0.5 shrink-0 text-neutral-400" />
-            <div class="font-medium">{locationText}</div>
-          </div>
+          {#if mapHref}
+            <a
+              href={mapHref}
+              class="flex items-start gap-2.5 text-immich-primary transition hover:underline dark:text-immich-dark-primary"
+            >
+              <Icon icon={mdiMapMarkerOutline} size="16" class="mt-0.5 shrink-0" />
+              <div class="font-medium">{locationText}</div>
+            </a>
+          {:else}
+            <div class="flex items-start gap-2.5">
+              <Icon icon={mdiMapMarkerOutline} size="16" class="mt-0.5 shrink-0 text-neutral-400" />
+              <div class="font-medium">{locationText}</div>
+            </div>
+          {/if}
         {/if}
       </div>
 

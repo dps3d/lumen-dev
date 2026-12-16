@@ -38,6 +38,75 @@
   const publicConfig = $derived(queries.publicConfig.data);
   const serverConfig = $derived(queries.serverConfig.data);
 
+  const ALLOWED_LOGIN_MESSAGE_TAGS = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'BR', 'P', 'SPAN', 'A']);
+  const SAFE_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+
+  const sanitizeLoginMessageHtml = (raw: string): string => {
+    if (typeof DOMParser === 'undefined') {
+      return raw.replaceAll(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] || ch);
+    }
+
+    const doc = new DOMParser().parseFromString(raw, 'text/html');
+    const cleanNode = (node: Node): Node | null => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        return document.createTextNode(node.textContent ?? '');
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) {
+        return null;
+      }
+
+      const element = node as Element;
+      if (!ALLOWED_LOGIN_MESSAGE_TAGS.has(element.tagName)) {
+        const fragment = document.createDocumentFragment();
+        for (const child of element.childNodes) {
+          const cleaned = cleanNode(child);
+          if (cleaned) {
+            fragment.append(cleaned);
+          }
+        }
+        return fragment;
+      }
+
+      const safeElement = document.createElement(element.tagName.toLowerCase());
+      if (element.tagName === 'A') {
+        const href = element.getAttribute('href')?.trim();
+        if (href) {
+          try {
+            const parsed = new URL(href, location.origin);
+            if (SAFE_LINK_PROTOCOLS.has(parsed.protocol)) {
+              safeElement.setAttribute('href', parsed.href);
+              safeElement.setAttribute('rel', 'noopener noreferrer');
+              safeElement.setAttribute('target', '_blank');
+            }
+          } catch {
+            safeElement.removeAttribute('href');
+          }
+        }
+      }
+
+      for (const child of element.childNodes) {
+        const cleaned = cleanNode(child);
+        if (cleaned) {
+          safeElement.append(cleaned);
+        }
+      }
+      return safeElement;
+    };
+
+    const container = document.createElement('div');
+    for (const child of doc.body.childNodes) {
+      const cleaned = cleanNode(child);
+      if (cleaned) {
+        container.append(cleaned);
+      }
+    }
+    return container.innerHTML;
+  };
+
+  const sanitizedLoginPageMessage = $derived(
+    publicConfig.server.loginPageMessage ? sanitizeLoginMessageHtml(publicConfig.server.loginPageMessage) : '',
+  );
+
   const passkeySupported = browserSupportsWebAuthn();
   const passkeyEnabled = $derived(publicConfig.passkey.enabled && passkeySupported);
 
@@ -150,10 +219,10 @@
 
 <AuthPageLayout title={data.meta.title}>
   <Stack gap={4}>
-    {#if publicConfig.server.loginPageMessage}
+    {#if sanitizedLoginPageMessage}
       <Alert color="primary" class="mb-6">
         <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-        {@html publicConfig.server.loginPageMessage}
+        {@html sanitizedLoginPageMessage}
       </Alert>
     {/if}
 

@@ -27,7 +27,6 @@
     mdiCameraIris,
     mdiFullscreen,
     mdiInformationOutline,
-    mdiMagnify,
     mdiMenu,
     mdiPlay,
     mdiTrayArrowUp,
@@ -75,14 +74,14 @@
 
 <svelte:window bind:innerWidth />
 
-<nav id="dashboard-navbar" class="h-(--navbar-height) w-dvw text-sm max-md:h-(--navbar-height-md)">
+<nav id="dashboard-navbar" class="h-(--navbar-height) w-full max-w-full overflow-x-clip text-sm max-md:h-(--navbar-height-md)">
   <SkipLink text={$t('skip_to_content')} />
   <div
-    class="grid h-full items-center py-1.5 {lumenUiStore.isStudio && lumenUiStore.studioSidebarOpen
+    class="grid h-full w-full items-center py-1.5 {lumenUiStore.isStudio && lumenUiStore.studioSidebarOpen
       ? 'grid-cols-[auto_1fr] sidebar:grid-cols-[16rem_1fr]'
       : 'grid-cols-[auto_1fr] sidebar:grid-cols-[12.5rem_1fr]'} {noBorder ? '' : 'border-b'}"
   >
-    <div class="ms-3 me-4 flex flex-row items-center gap-2">
+    <div class="ms-2 me-2 flex flex-row items-center gap-1 sm:ms-3 sm:me-4 sm:gap-2">
       <IconButton
         id={menuButtonId}
         shape="round"
@@ -107,31 +106,16 @@
           }
         }}
       />
-      <a data-sveltekit-preload-data="hover" href={Route.all()}>
-        <Logo
-          variant={innerWidth >= 640 || mediaQueryManager.isFullSidebar ? 'inline' : 'icon'}
-          size="small"
-          class="max-md:h-10"
-        />
+      <a data-sveltekit-preload-data="hover" href={Route.all()} class="shrink-0">
+        <Logo variant="inline" size="small" class="max-md:h-9" />
       </a>
     </div>
-    <div class="flex items-center justify-between gap-4 pe-6">
+    <div class="flex min-w-0 items-center justify-between gap-2 pe-2 sm:gap-4 sm:pe-6">
       <div class="hidden w-full flex-1 sm:block tall:ps-0">
         <SearchBar grayTheme={true} />
       </div>
 
-      <section class="flex w-full place-items-center justify-end gap-1 sm:w-auto md:gap-2">
-        <IconButton
-          color="secondary"
-          shape="round"
-          variant="ghost"
-          size="medium"
-          icon={mdiMagnify}
-          href={Route.search()}
-          id="search-button"
-          class="sm:hidden"
-          aria-label={$t('go_to_search')}
-        />
+      <section class="flex w-full min-w-0 place-items-center justify-end gap-0.5 sm:w-auto md:gap-2">
 
         {#if !page.url.pathname.includes('/admin')}
           {#key lumenUiStore.isCinema}
@@ -197,6 +181,18 @@
             <Icon icon={lumenUiStore.isCinema ? mdiFullscreen : mdiCameraIris} size="15" />
             <span>{lumenUiStore.isCinema ? 'Cinema' : 'Studio'}</span>
           </button>
+
+          <IconButton
+            shape="round"
+            color={lumenUiStore.isCinema ? 'primary' : 'secondary'}
+            variant="ghost"
+            size="medium"
+            icon={lumenUiStore.isCinema ? mdiFullscreen : mdiCameraIris}
+            title={lumenUiStore.isCinema ? $t('lumen_switch_to_studio') : $t('lumen_switch_to_cinema')}
+            aria-label={lumenUiStore.isCinema ? $t('lumen_switch_to_studio') : $t('lumen_switch_to_cinema')}
+            class="sm:hidden"
+            onclick={() => lumenUiStore.toggleMode()}
+          />
 
           <IconButton
             shape="round"

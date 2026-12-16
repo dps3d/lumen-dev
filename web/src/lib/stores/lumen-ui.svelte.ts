@@ -1,4 +1,5 @@
 import { browser } from '$app/env';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { sidebarStore } from '#lib/stores/sidebar.svelte.ts';
 
 export type LumenUiMode = 'studio' | 'cinema';
@@ -9,17 +10,18 @@ const STUDIO_SIDEBAR_STORAGE_KEY = 'lumen-studio-sidebar-open';
 const MODE_ANIMATION_STORAGE_KEY = 'lumen-mode-animation';
 
 class LumenUiStore {
-  mode = $state<LumenUiMode>('studio');
+  mode = $state<LumenUiMode>('cinema');
   inspectorOpen = $state(true);
   studioSidebarOpen = $state(true);
   cinemaSidebarOpen = $state(false);
   modeAnimationEnabled = $state(true);
   hoveredAssetId = $state<string | null>(null);
   lastInspectedAssetId = $state<string | null>(null);
+  inspectorPinned = $state(false);
 
   transition = $state<{ active: boolean; target: LumenUiMode; seq: number }>({
     active: false,
-    target: 'studio',
+    target: 'cinema',
     seq: 0,
   });
 
@@ -55,6 +57,21 @@ class LumenUiStore {
 
       this.#applyDomAttribute(this.mode);
     }
+
+    eventManager.on({
+      SessionLocked: () => this.clearInspection(),
+      AuthLogout: () => this.clearInspection(),
+    });
+  }
+
+  clearInspection() {
+    if (this.#hoverTimer) {
+      clearTimeout(this.#hoverTimer);
+      this.#hoverTimer = null;
+    }
+    this.hoveredAssetId = null;
+    this.lastInspectedAssetId = null;
+    this.inspectorPinned = false;
   }
 
   #applyDomAttribute(mode: LumenUiMode) {
@@ -142,19 +159,35 @@ class LumenUiStore {
     }
   }
 
+  toggleInspectorPin() {
+    this.inspectorPinned = !this.inspectorPinned;
+  }
+
   setHoveredAsset(assetId: string) {
     this.hoveredAssetId = assetId;
     if (this.#hoverTimer) {
       clearTimeout(this.#hoverTimer);
+      this.#hoverTimer = null;
     }
+    if (this.inspectorPinned) {
+      return;
+    }
+    // Wait 380ms of deliberate hover so passing over other photos toward the Inspector doesn't switch it
     this.#hoverTimer = setTimeout(() => {
-      this.lastInspectedAssetId = assetId;
-    }, 90);
+      if (this.hoveredAssetId === assetId && !this.inspectorPinned) {
+        this.lastInspectedAssetId = assetId;
+      }
+      this.#hoverTimer = null;
+    }, 380);
   }
 
   clearHoveredAsset(assetId: string) {
     if (this.hoveredAssetId === assetId) {
       this.hoveredAssetId = null;
+      if (this.#hoverTimer) {
+        clearTimeout(this.#hoverTimer);
+        this.#hoverTimer = null;
+      }
     }
   }
 }

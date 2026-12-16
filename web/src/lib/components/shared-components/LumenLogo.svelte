@@ -27,7 +27,7 @@
 </script>
 
 <span
-  class="inline-flex shrink-0 items-center gap-3.5 select-none {className}"
+  class="inline-flex shrink-0 items-center gap-2 select-none sm:gap-3.5 {className}"
   aria-label="Lumen"
 >
   <svg
@@ -74,7 +74,7 @@
 
   {#if variant === 'inline'}
     <span
-      class="inline-block origin-left scale-x-110 font-semibold tracking-[0.14em] text-neutral-900 dark:text-neutral-50 {textSizeMap[size]}"
+      class="inline-block origin-left font-semibold tracking-[0.08em] text-neutral-900 sm:scale-x-110 sm:tracking-[0.14em] dark:text-neutral-50 max-sm:text-base {textSizeMap[size]}"
     >
       Lumen
     </span>

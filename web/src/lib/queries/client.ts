@@ -104,6 +104,9 @@ const createQueryClient = () => {
       client.removeQueries({ predicate: ({ queryHash }) => !publicQueryHashes.has(queryHash) });
       client.getMutationCache().clear();
     },
+    SessionLocked: () => {
+      client.removeQueries({ predicate: ({ queryHash }) => !publicQueryHashes.has(queryHash) });
+    },
   });
 
   return client;

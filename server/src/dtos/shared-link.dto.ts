@@ -102,7 +102,7 @@ export function mapSharedLink(
   const response = {
     id: sharedLink.id,
     description: sharedLink.description,
-    password: sharedLink.password,
+    password: auth.sharedLink ? null : sharedLink.password,
     userId: sharedLink.userId,
     key: sharedLink.key.toString('base64url'),
     type: sharedLink.type,

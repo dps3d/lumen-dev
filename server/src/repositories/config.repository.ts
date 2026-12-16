@@ -335,7 +335,7 @@ const getEnv = (): EnvData => {
     },
 
     helmet: {
-      config: resolveHelmetFile(dto.IMMICH_HELMET_FILE, folders.web),
+      config: resolveHelmetFile(dto.IMMICH_HELMET_FILE ?? (isProd ? 'true' : undefined), folders.web),
     },
 
     licensePublicKey: isProd ? productionKeys : stagingKeys,

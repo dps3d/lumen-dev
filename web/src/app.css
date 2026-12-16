@@ -153,6 +153,7 @@
   html {
     height: 100%;
     width: 100%;
+    overflow-x: clip;
   }
 
   html::-webkit-scrollbar {
@@ -179,6 +180,7 @@
   body {
     margin: 0;
     color: var(--immich-ui-dark);
+    overflow-x: clip;
   }
 
   body.asset-viewer-open {
@@ -328,40 +330,42 @@
   opacity: 0.92;
 }
 
-:root[data-lumen-mode='cinema'] [data-image-grid]:hover [data-asset-id] {
-  filter: brightness(0.66) saturate(0.92);
-}
+@media (hover: hover) and (pointer: fine) {
+  :root[data-lumen-mode='cinema'] [data-image-grid]:hover [data-asset-id] {
+    filter: brightness(0.66) saturate(0.92);
+  }
 
-:root[data-lumen-mode='cinema'] [data-image-grid] [data-asset-id]:hover {
-  filter: brightness(1.06) saturate(1.08);
-  transform: scale(1.035);
-  z-index: 15;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.75);
-}
+  :root[data-lumen-mode='cinema'] [data-image-grid] [data-asset-id]:hover {
+    filter: brightness(1.06) saturate(1.08);
+    transform: scale(1.035);
+    z-index: 15;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.75);
+  }
 
-/* Keep edge photos inside viewport when scaling on hover */
-:root[data-lumen-mode='cinema'] [data-asset-id][data-edge='left'] {
-  transform-origin: left center;
-}
+  /* Keep edge photos inside viewport when scaling on hover */
+  :root[data-lumen-mode='cinema'] [data-asset-id][data-edge='left'] {
+    transform-origin: left center;
+  }
 
-:root[data-lumen-mode='cinema'] [data-image-grid] [data-asset-id][data-edge='left']:hover {
-  transform: translateX(8px) scale(1.035);
-}
+  :root[data-lumen-mode='cinema'] [data-image-grid] [data-asset-id][data-edge='left']:hover {
+    transform: translateX(8px) scale(1.035);
+  }
 
-:root[data-lumen-mode='cinema'] [data-asset-id][data-edge='right'] {
-  transform-origin: right center;
-}
+  :root[data-lumen-mode='cinema'] [data-asset-id][data-edge='right'] {
+    transform-origin: right center;
+  }
 
-:root[data-lumen-mode='cinema'] [data-image-grid] [data-asset-id][data-edge='right']:hover {
-  transform: translateX(-8px) scale(1.035);
-}
+  :root[data-lumen-mode='cinema'] [data-image-grid] [data-asset-id][data-edge='right']:hover {
+    transform: translateX(-8px) scale(1.035);
+  }
 
-:root[data-lumen-mode='cinema'] [data-asset-id][data-edge='both'] {
-  transform-origin: center center;
-}
+  :root[data-lumen-mode='cinema'] [data-asset-id][data-edge='both'] {
+    transform-origin: center center;
+  }
 
-:root[data-lumen-mode='cinema'] [data-image-grid] [data-asset-id][data-edge='both']:hover {
-  transform: scale(1.015);
+  :root[data-lumen-mode='cinema'] [data-image-grid] [data-asset-id][data-edge='both']:hover {
+    transform: scale(1.015);
+  }
 }
 
 /* Transparent, unobtrusive timeline scrubber */

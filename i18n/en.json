@@ -2447,10 +2447,14 @@
   "lumen_no_videos": "No videos yet — upload your first video",
   "lumen_original_file": "Original",
   "lumen_original_size": "Original size",
+  "lumen_pin_inspector": "Pin current photo in inspector",
   "lumen_show_inspector": "Show photo inspector",
   "lumen_switch_to_cinema": "Switch to Cinema mode (OLED fullscreen)",
   "lumen_switch_to_studio": "Switch to Studio mode (3 columns + inspector)",
   "lumen_toggle_inspector": "Toggle photo inspector",
   "lumen_toggle_sidebar": "Show / hide sidebar",
-  "lumen_unnamed_person": "Unnamed"
+  "lumen_trash_confirm_prompt": "Move this item to Trash? You can restore it from Trash later.",
+  "lumen_trash_confirm_title": "Move to Trash?",
+  "lumen_unnamed_person": "Unnamed",
+  "lumen_unpin_inspector": "Unpin photo"
 }

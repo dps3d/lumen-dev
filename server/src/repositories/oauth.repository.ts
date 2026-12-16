@@ -18,6 +18,9 @@ import {
 import { SystemConfig } from 'src/dtos/config.dto.js';
 import { OAuthTokenEndpointAuthMethod } from 'src/enum.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { assertSafeExternalUrl } from 'src/utils/ssrf.js';
+
+const MAX_PROFILE_PICTURE_BYTES = 10 * 1024 * 1024;
 
 export type OAuthConfig = Pick<
   SystemConfig['oauth'],
@@ -136,12 +139,49 @@ export class OAuthRepository {
   }
 
   async getProfilePicture(url: string) {
-    const response = await fetch(url);
+    await assertSafeExternalUrl(url);
+    const response = await fetch(url, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+    });
     if (!response.ok) {
       throw new Error(`Failed to fetch picture: ${response.statusText}`);
     }
 
-    return response.arrayBuffer();
+    const contentLength = Number(response.headers.get('content-length') || 0);
+    if (contentLength > MAX_PROFILE_PICTURE_BYTES) {
+      throw new Error('Profile picture exceeds maximum allowed size');
+    }
+
+    if (!response.body) {
+      return new ArrayBuffer(0);
+    }
+
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_PROFILE_PICTURE_BYTES) {
+        await reader.cancel();
+        throw new Error('Profile picture exceeds maximum allowed size');
+      }
+      chunks.push(value);
+    }
+
+    const combined = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      combined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    return combined.buffer;
   }
 
   private jwksClients: Map<string, JWTVerifyGetKey> = new Map(); // useful for caching and performance

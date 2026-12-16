@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { timingSafeEqual } from 'node:crypto';
 import { PostgresError } from 'postgres';
 import { SharedLink } from 'src/database.js';
 import { AssetIdErrorReason, AssetIdsResponseDto } from 'src/dtos/asset-ids.response.dto.js';
@@ -17,9 +18,11 @@ import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
 import { asDateTimeString } from 'src/utils/date.js';
 import { OpenGraphTags, findOrFail, getExternalDomain } from 'src/utils/misc.js';
+import { RateLimiter } from 'src/utils/rate-limit.js';
 
 @Injectable()
 export class SharedLinkService extends BaseService {
+  private loginRateLimiter = new RateLimiter(10, 15 * 60 * 1000);
   async getAll(auth: AuthDto, { id, albumId }: SharedLinkSearchDto): Promise<SharedLinkResponseDto[]> {
     return this.sharedLinkRepository
       .getAll({ userId: auth.user.id, id, albumId })
@@ -32,6 +35,8 @@ export class SharedLinkService extends BaseService {
       throw new ForbiddenException();
     }
 
+    this.loginRateLimiter.assertAllowed(auth.sharedLink.id);
+
     const sharedLink = await this.findOrFail(auth.user.id, auth.sharedLink.id);
     const { id, password } = sharedLink;
 
@@ -39,10 +44,14 @@ export class SharedLinkService extends BaseService {
       throw new BadRequestException('Shared link is not password protected');
     }
 
-    if (password !== dto.password) {
+    const expectedHash = this.cryptoRepository.hashSha256(password);
+    const actualHash = this.cryptoRepository.hashSha256(dto.password);
+    if (!timingSafeEqual(expectedHash, actualHash)) {
+      this.loginRateLimiter.recordFailure(id);
       throw new UnauthorizedException('Invalid password');
     }
 
+    this.loginRateLimiter.reset(id);
     return {
       sharedLink: await this.mapWithAlbumMetadata(sharedLink, { auth }),
       token: this.asToken({ id, password }),

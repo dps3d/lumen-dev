@@ -13,6 +13,9 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
+import { diskStorage } from 'multer';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import type { DatabaseBackupController as _DatabaseBackupController } from 'src/controllers/database-backup.controller.js';
 import type { ServerController as _ServerController } from 'src/controllers/server.controller.js';
 import { DatabaseBackupDeleteDto, DatabaseBackupListResponseDto } from 'src/dtos/database-backup.dto.js';
@@ -87,7 +90,15 @@ export class MaintenanceWorkerController {
   /** {@link _DatabaseBackupController.uploadDatabaseBackup} */
   @Post('admin/database-backups/upload')
   @MaintenanceRoute()
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: tmpdir(),
+        filename: (_req, _file, callback) => callback(null, `immich-backup-upload-${randomUUID()}`),
+      }),
+      limits: { fileSize: 10 * 1024 * 1024 * 1024 },
+    }),
+  )
   uploadDatabaseBackup(
     @UploadedFile()
     file: Express.Multer.File,
@@ -101,6 +112,7 @@ export class MaintenanceWorkerController {
   }
 
   @Get('admin/maintenance/detect-install')
+  @MaintenanceRoute()
   detectPriorInstall(): Promise<MaintenanceDetectInstallResponseDto> {
     return this.service.detectPriorInstall();
   }

@@ -140,6 +140,11 @@ export class TimelineManager extends VirtualScrollManager {
           });
         },
         AssetsDelete: (assetIds) => this.removeAssets(assetIds),
+        AssetsRestore: (assetIds) => {
+          if (this.#options.isTrashed) {
+            this.removeAssets(assetIds);
+          }
+        },
         AssetsArchive: (assetIds) => this.update(assetIds, (asset) => (asset.visibility = AssetVisibility.Archive)),
         AssetsUnarchive: (assets) => {
           if (this.#options.visibility === AssetVisibility.Archive) {

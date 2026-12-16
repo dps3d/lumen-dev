@@ -27,15 +27,18 @@
 
 ## Design
 
-- Custom **Lumen** SVG logo (with wider wordmark), favicon, loading stencil, and browser tab branding across the web UI.
+- Custom **Lumen** SVG logo, favicon, loading stencil, and browser tab branding across the web UI (Immich purchase banner removed).
+- Two switchable UI modes (**Studio** & **Cinema**, `Alt+M`) with optional luminous shutter transition animation (configurable in App Settings):
+  - **Studio:** Graphite + emerald accent palette, collapsible left sidebar, and right-hand **Photo Inspector** panel (preview, EXIF, location, people, tags, quick Open/Original download).
+  - **Cinema:** Pure OLED black canvas, auto-hiding header on scroll, overlay sidebar drawer, edge-aware Spotlight hover zoom with rounded corners, Ambilight color glow, transparent scrubber, and one-click **Slideshow**.
 - Full-width search bars across the top navbar, Search, Albums, People, and Places pages.
-- _Further UI & theme updates will be added here as development progresses._
 
 ## Features
 
-- Persistent navigation shell (`NavigationBar` + `UserSidebar`) across user routes to avoid re-mounting the header and sidebar on page switches.
-- Hover preloading (`data-sveltekit-preload-data="hover"`) on sidebar links for faster page transitions.
-- _Further feature additions and adjustments will be listed here as development progresses._
+- Dedicated **All** (`/all`), **Photos** (`/photos`), and **Videos** (`/videos`) tabs with live media-type filtering (logo navigates to `/all`).
+- Full English & Ukrainian localization (`i18n/en.json`, `i18n/uk.json`) for all custom Lumen UI elements.
+- Persistent navigation shell (`NavigationBar` + `UserSidebar`), hover preloading on sidebar links, and background cache prefetch for Albums & Places.
+- Layout-independent `Ctrl+A` select-all in galleries (works on Ukrainian and English keyboard layouts).
 
 ## Local Development
 
@@ -59,7 +62,7 @@ sudo systemctl stop docker
 ```
 
 > [!TIP]
-> For production deployment on the home server, use [`docker/docker-compose.prod.yml`](docker/docker-compose.prod.yml) to build and run optimized containers from this repository.
+> For production deployment on the home server (**HP EliteDesk 800 G3 SFF**), use [`docker/docker-compose.lumen.yml`](docker/docker-compose.lumen.yml) — pre-configured with Intel QuickSync hardware transcoding and RAM limits tuned for 8 GB DDR4.
 
 ## Target Hardware
 

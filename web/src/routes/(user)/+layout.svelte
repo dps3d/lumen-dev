@@ -1,8 +1,13 @@
 <script lang="ts">
   import PhotoInspectorPanel from '#lib/components/shared-components/PhotoInspectorPanel.svelte';
+  import MobileBottomNav from '#lib/components/shared-components/navigation-bar/MobileBottomNav.svelte';
   import NavigationBar from '#lib/components/shared-components/navigation-bar/NavigationBar.svelte';
   import UserSidebar from '#lib/components/shared-components/side-bar/UserSidebar.svelte';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { getAllAlbumsQuery } from '#lib/queries/album.query.ts';
+  import { queryClient } from '#lib/queries/client.ts';
+  import { getAssetsByCityQuery } from '#lib/queries/search.query.ts';
   import { lumenUiStore } from '#lib/stores/lumen-ui.svelte.ts';
   import { PERSISTENT_SHELL_CONTEXT, userLayoutStore } from '#lib/stores/user-layout.svelte.ts';
   import { openFileUploadDialog } from '#lib/utils/file-uploader.ts';
@@ -94,9 +99,9 @@
       const currentTop = target.scrollTop;
       const delta = currentTop - lastScrollTop;
 
-      if (currentTop <= 24 || delta < -12) {
+      if (currentTop <= 16 || delta < -6) {
         cinemaHeaderHidden = false;
-      } else if (currentTop > 64 && delta > 14) {
+      } else if (currentTop > 36 && delta > 8) {
         cinemaHeaderHidden = true;
       }
 
@@ -104,7 +109,19 @@
     };
 
     document.addEventListener('scroll', handleCaptureScroll, { capture: true, passive: true });
+
+    // Background warm-up for Albums and Places after initial timeline settles
+    const prefetchTimer = setTimeout(() => {
+      if (!authManager.authenticated) {
+        return;
+      }
+      void queryClient.prefetchQuery(getAllAlbumsQuery({ isOwned: true })).catch(() => {});
+      void queryClient.prefetchQuery(getAllAlbumsQuery({ isShared: true })).catch(() => {});
+      void queryClient.prefetchQuery(getAssetsByCityQuery()).catch(() => {});
+    }, 2500);
+
     return () => {
+      clearTimeout(prefetchTimer);
       document.removeEventListener('scroll', handleCaptureScroll, true);
     };
   });
@@ -172,7 +189,7 @@
         ></div>
       {/if}
 
-      <main class="relative min-w-0">
+      <main class="relative min-w-0 {isHeaderAutoHidden || userLayoutStore.hideNavbar ? '' : 'pb-14 sidebar:pb-0'}">
         {@render children?.()}
       </main>
 
@@ -180,6 +197,8 @@
         <PhotoInspectorPanel />
       {/if}
     </div>
+
+    <MobileBottomNav hidden={isHeaderAutoHidden || userLayoutStore.hideNavbar} />
   {:else}
     {@render children?.()}
   {/if}

@@ -1,0 +1,123 @@
+# Lumen — Продакшн-конфігурація для домашнього сервера
+# Цільове залізо: HP EliteDesk 800 G3 SFF (Intel Core i5-6500, Intel HD Graphics 630, 8 ГБ DDR4, SSD 240 ГБ + HDD)
+#
+# Запуск на сервері:
+#   cp docker/example.env docker/.env
+#   # У docker/.env вкажи:
+#   #   DB_DATA_LOCATION=/шлях/на/ssd/postgres    (БД тримати на SSD для швидкодії)
+#   #   UPLOAD_LOCATION=/шлях/на/hdd/lumen-photos (оригінали фото/відео на великому диску)
+#   docker compose -f docker/docker-compose.lumen.yml up -d --build
+#
+# Апаратне транскодування (Intel QuickSync / HD Graphics 630):
+#   Після запуску зайди в Administration → Settings → Video Transcoding Settings →
+#   Hardware Acceleration → обери "Quick Sync".
+
+name: lumen-prod
+
+services:
+  immich-server:
+    container_name: lumen_server
+    image: lumen-server:latest
+    user: '${PUID:-1000}:${PGID:-1000}'
+    group_add:
+      - video
+      - render
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+    extends:
+      file: hwaccel.transcoding.yml
+      service: quicksync
+    build:
+      context: ../
+      dockerfile: server/Dockerfile
+    volumes:
+      - ${UPLOAD_LOCATION}:/data
+      - /etc/localtime:/etc/localtime:ro
+    env_file:
+      - .env
+    environment:
+      IMMICH_HELMET_FILE: 'true'
+    ports:
+      - '${IMMICH_BIND_IP:-127.0.0.1}:2283:2283'
+    depends_on:
+      - redis
+      - database
+    mem_limit: 2048m
+    restart: unless-stopped
+    healthcheck:
+      disable: false
+
+  immich-machine-learning:
+    container_name: lumen_machine_learning
+    image: lumen-machine-learning:latest
+    user: '${PUID:-1000}:${PGID:-1000}'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+    build:
+      context: ../machine-learning
+      dockerfile: Dockerfile
+      args:
+        - DEVICE=cpu
+    volumes:
+      - model-cache:/cache
+    env_file:
+      - .env
+    environment:
+      # Вивантажує ML-моделі з RAM після 5 хв простою (критично для 8 ГБ ОЗП)
+      MACHINE_LEARNING_MODEL_TTL: 300
+      MACHINE_LEARNING_WORKERS: 1
+    mem_limit: 2560m
+    restart: unless-stopped
+    healthcheck:
+      disable: false
+
+  redis:
+    container_name: lumen_redis
+    image: docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
+    user: '${PUID:-1000}:${PGID:-1000}'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+    env_file:
+      - .env
+    command:
+      - /bin/sh
+      - -c
+      - 'if [ -n "$$REDIS_PASSWORD" ]; then exec valkey-server --requirepass "$$REDIS_PASSWORD"; else exec valkey-server; fi'
+    mem_limit: 256m
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'if [ -n "$$REDIS_PASSWORD" ]; then valkey-cli -a "$$REDIS_PASSWORD" ping | grep -q PONG; else valkey-cli ping | grep -q PONG; fi'
+    restart: unless-stopped
+
+  database:
+    container_name: lumen_postgres
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
+    user: '${PUID:-1000}:${PGID:-1000}'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+    env_file:
+      - .env
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_DB: ${DB_DATABASE_NAME}
+      POSTGRES_INITDB_ARGS: '--data-checksums'
+    volumes:
+      - ${DB_DATA_LOCATION}:/var/lib/postgresql/data
+    shm_size: 128mb
+    mem_limit: 1536m
+    restart: unless-stopped
+    healthcheck:
+      disable: false
+
+volumes:
+  model-cache:
