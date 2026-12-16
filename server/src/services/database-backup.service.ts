@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { debounce } from 'lodash-es';
 import { DateTime } from 'luxon';
 import path, { basename } from 'node:path';
-import { Duplex, PassThrough, Readable, Writable } from 'node:stream';
+import { Duplex, PassThrough, Readable, Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { coerce, satisfies } from 'semver';
 import { serverVersion } from 'src/constants.js';
@@ -286,11 +286,28 @@ export class DatabaseBackupService {
     const backupsFolder = StorageCore.getBaseFolder(StorageFolder.Backups);
     const fn = basename(file.originalname);
     if (!isValidDatabaseBackupName(fn)) {
+      if (file.path) {
+        await this.storageRepository.unlink(file.path).catch(() => {});
+      }
       throw new BadRequestException('Invalid backup name!');
     }
 
     const filePath = path.join(backupsFolder, `uploaded-${fn}`);
-    await this.storageRepository.createOrOverwriteFile(filePath, file.buffer);
+    if (file.path) {
+      try {
+        await this.storageRepository.rename(file.path, filePath);
+      } catch (error: any) {
+        if (error?.code === 'EXDEV') {
+          await this.storageRepository.copyFile(file.path, filePath);
+          await this.storageRepository.unlink(file.path).catch(() => {});
+        } else {
+          await this.storageRepository.unlink(file.path).catch(() => {});
+          throw error;
+        }
+      }
+    } else {
+      await this.storageRepository.createOrOverwriteFile(filePath, file.buffer);
+    }
     this.resourceRepository?.send({
       userIds: await this.userRepository.getAdminIds(),
       changed: [Resource.databaseBackups()],
@@ -440,7 +457,14 @@ export class DatabaseBackupService {
         progressCb?.('restore', progress);
       });
 
-      await pipeline(sqlStream, createSqlOwnerTransformStream(databaseUsername), progressSource, psql, progressSink);
+      await pipeline(
+        sqlStream,
+        createSqlMetaCommandGuardStream(isPgClusterDump),
+        createSqlOwnerTransformStream(databaseUsername),
+        progressSource,
+        psql,
+        progressSink,
+      );
 
       try {
         progressCb?.('migrations', 0.9);
@@ -605,6 +629,76 @@ function createSqlProgressStreams(cb: (progress: number) => void) {
   });
 
   return [source, sink] as const;
+}
+
+function createSqlMetaCommandGuardStream(isPgClusterDump: boolean) {
+  let inCopyData = false;
+  let remainder = '';
+  const allowedConnectRegex = /^\\c(?:onnect)?\s+[A-Za-z0-9_-]+$/;
+  const allowedRestrictRegex = /^\\(?:un)?restrict\s+[A-Za-z0-9_-]+$/;
+  const copyFromStdinRegex = /\bCOPY\b[\s\S]*\bFROM\s+stdin\b/i;
+
+  const validateLine = (line: string) => {
+    const trimmed = line.trim();
+    if (inCopyData) {
+      if (trimmed === String.raw`\.`) {
+        inCopyData = false;
+      }
+      return;
+    }
+
+    if (copyFromStdinRegex.test(trimmed)) {
+      inCopyData = true;
+      return;
+    }
+
+    if (!trimmed.startsWith('\\')) {
+      return;
+    }
+
+    if (trimmed === String.raw`\.`) {
+      return;
+    }
+
+    if (isPgClusterDump && allowedConnectRegex.test(trimmed)) {
+      return;
+    }
+
+    if (allowedRestrictRegex.test(trimmed)) {
+      return;
+    }
+
+    throw new BadRequestException('Disallowed psql meta-command in SQL backup');
+  };
+
+  return new Transform({
+    transform(chunk: Buffer | string, _encoding, callback) {
+      try {
+        const text = remainder + (typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
+        const lines = text.split('\n');
+        remainder = lines.pop() ?? '';
+
+        for (const line of lines) {
+          validateLine(line);
+        }
+
+        this.push(chunk);
+        callback();
+      } catch (error) {
+        callback(error as Error);
+      }
+    },
+    flush(callback) {
+      try {
+        if (remainder.length > 0) {
+          validateLine(remainder);
+        }
+        callback();
+      } catch (error) {
+        callback(error as Error);
+      }
+    },
+  });
 }
 
 function createSqlOwnerTransformStream(databaseUsername: string) {

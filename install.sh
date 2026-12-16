@@ -25,12 +25,16 @@ download_dot_env_file() {
 
 generate_random_password() {
   echo "Generate random password for .env file..."
-  rand_pass=$(echo "$RANDOM$(date)$RANDOM" | sha256sum | base64 | head -c10)
-  if [ -z "$rand_pass" ]; then
-    sed -i -e "s/DB_PASSWORD=postgres/DB_PASSWORD=postgres${RANDOM}${RANDOM}/" ./.env
+  if command -v openssl >/dev/null 2>&1; then
+    rand_pass=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 32)
   else
-    sed -i -e "s/DB_PASSWORD=postgres/DB_PASSWORD=${rand_pass}/" ./.env
+    rand_pass=$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32)
   fi
+  if [ "${#rand_pass}" -lt 24 ]; then
+    echo "Failed to generate cryptographically secure database password" >&2
+    return 1
+  fi
+  sed -i -e "s/DB_PASSWORD=postgres/DB_PASSWORD=${rand_pass}/" -e "s/DB_PASSWORD=CHANGE_ME_TO_STRONG_RANDOM_PASSWORD/DB_PASSWORD=${rand_pass}/" ./.env
 }
 
 start_docker_compose() {

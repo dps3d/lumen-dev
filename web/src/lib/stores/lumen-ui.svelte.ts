@@ -1,4 +1,5 @@
 import { browser } from '$app/env';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { sidebarStore } from '#lib/stores/sidebar.svelte.ts';
 
 export type LumenUiMode = 'studio' | 'cinema';
@@ -56,6 +57,21 @@ class LumenUiStore {
 
       this.#applyDomAttribute(this.mode);
     }
+
+    eventManager.on({
+      SessionLocked: () => this.clearInspection(),
+      AuthLogout: () => this.clearInspection(),
+    });
+  }
+
+  clearInspection() {
+    if (this.#hoverTimer) {
+      clearTimeout(this.#hoverTimer);
+      this.#hoverTimer = null;
+    }
+    this.hoveredAssetId = null;
+    this.lastInspectedAssetId = null;
+    this.inspectorPinned = false;
   }
 
   #applyDomAttribute(mode: LumenUiMode) {

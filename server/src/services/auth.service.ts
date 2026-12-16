@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { parseCookie } from 'cookie';
 import { DateTime } from 'luxon';
+import { timingSafeEqual } from 'node:crypto';
 import { IncomingHttpHeaders } from 'node:http';
 import { AUTH_CODE_TTL, LOGIN_DUMMY_HASH, LOGIN_URL, MOBILE_REDIRECT, SALT_ROUNDS } from 'src/constants.js';
 import { AuthSharedLink, AuthUser, UserAdmin } from 'src/database.js';
@@ -33,6 +34,7 @@ import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
 import { isGranted } from 'src/utils/access.js';
 import { generateProfileImage } from 'src/utils/profile-image.js';
+import { RateLimiter } from 'src/utils/rate-limit.js';
 import { getUserAgentDetails, isCrossOriginRequest } from 'src/utils/request.js';
 
 export interface LoginDetails {
@@ -63,22 +65,28 @@ export type ValidateRequest = {
 
 @Injectable()
 export class AuthService extends BaseService {
+  private loginRateLimiter = new RateLimiter(10, 15 * 60 * 1000);
+  private pinRateLimiter = new RateLimiter(5, 15 * 60 * 1000);
+
   async login(dto: LoginCredentialDto, details: LoginDetails) {
+    const rateLimitKey = `${details.clientIp}:${dto.email.toLowerCase()}`;
+    this.loginRateLimiter.assertAllowed(rateLimitKey);
+
     const config = await this.getConfig({ withCache: false });
     if (!config.passwordLogin.enabled) {
       throw new UnauthorizedException('Password login has been disabled');
     }
 
     const user = await this.userRepository.getByEmail(dto.email, { withPassword: true });
-    // Always run bcrypt so response time is constant regardless of whether the email
-    // is registered, preventing timing-based user enumeration.
     const isAuthenticated = this.cryptoRepository.compareBcrypt(dto.password, user?.password ?? LOGIN_DUMMY_HASH);
 
     if (!user || !user.password || !isAuthenticated) {
+      this.loginRateLimiter.recordFailure(rateLimitKey);
       this.logger.warn(`Failed login attempt for user ${dto.email} from ip address ${details.clientIp}`);
       throw new UnauthorizedException('Incorrect email or password');
     }
 
+    this.loginRateLimiter.reset(rateLimitKey);
     return this.createLoginResponse(user, details);
   }
 
@@ -207,18 +215,32 @@ export class AuthService extends BaseService {
   }
 
   async resetPinCode(auth: AuthDto, dto: PinCodeResetDto) {
+    this.pinRateLimiter.assertAllowed(auth.user.id);
     const user = await this.userRepository.getForPinCode(auth.user.id);
-    this.validatePinCode(user, dto);
+    try {
+      this.validatePinCode(user, dto);
+    } catch (error) {
+      this.pinRateLimiter.recordFailure(auth.user.id);
+      throw error;
+    }
 
+    this.pinRateLimiter.reset(auth.user.id);
     await this.userRepository.update(auth.user.id, { pinCode: null });
     await this.sessionRepository.lockAll(auth.user.id);
     this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.authStatus()] });
   }
 
   async changePinCode(auth: AuthDto, dto: PinCodeChangeDto) {
+    this.pinRateLimiter.assertAllowed(auth.user.id);
     const user = await this.userRepository.getForPinCode(auth.user.id);
-    this.validatePinCode(user, dto);
+    try {
+      this.validatePinCode(user, dto);
+    } catch (error) {
+      this.pinRateLimiter.recordFailure(auth.user.id);
+      throw error;
+    }
 
+    this.pinRateLimiter.reset(auth.user.id);
     const hashed = await this.cryptoRepository.hashBcrypt(dto.newPinCode, SALT_ROUNDS);
     await this.userRepository.update(auth.user.id, { pinCode: hashed });
   }
@@ -258,7 +280,7 @@ export class AuthService extends BaseService {
 
   async authenticate({ headers, queryParams, metadata }: ValidateRequest): Promise<AuthDto> {
     const { adminRoute, sharedLinkRoute, uri, method } = metadata;
-    const authDto = await this.validate({ headers, queryParams, method });
+    const authDto = await this.validate({ headers, queryParams, method, uri });
     const requestedPermission = metadata.permission ?? Permission.All;
 
     if (!authDto.user.isAdmin && adminRoute) {
@@ -286,7 +308,8 @@ export class AuthService extends BaseService {
     headers,
     queryParams,
     method,
-  }: Omit<ValidateRequest, 'metadata'> & { method?: string }): Promise<AuthDto> {
+    uri,
+  }: Omit<ValidateRequest, 'metadata'> & { method?: string; uri?: string }): Promise<AuthDto> {
     const shareKey = (headers[ImmichHeader.SharedLinkKey] || queryParams[ImmichQuery.SharedLinkKey]) as string;
     const shareSlug = (headers[ImmichHeader.SharedLinkSlug] || queryParams[ImmichQuery.SharedLinkSlug]) as string;
     const explicitSession = (headers[ImmichHeader.UserToken] ||
@@ -295,13 +318,14 @@ export class AuthService extends BaseService {
       this.getBearerToken(headers)) as string;
     const session = explicitSession || this.getCookieToken(headers);
     const apiKey = (headers[ImmichHeader.ApiKey] || queryParams[ImmichQuery.ApiKey]) as string;
+    const isSharedLinkLoginRoute = method?.toUpperCase() === 'POST' && uri?.endsWith('/shared-links/login');
 
     if (shareKey) {
-      return this.validateSharedLinkKey(shareKey);
+      return this.validateSharedLinkKey(shareKey, { headers, enforcePassword: !isSharedLinkLoginRoute });
     }
 
     if (shareSlug) {
-      return this.validateSharedLinkSlug(shareSlug);
+      return this.validateSharedLinkSlug(shareSlug, { headers, enforcePassword: !isSharedLinkLoginRoute });
     }
 
     if (session) {
@@ -380,8 +404,7 @@ export class AuthService extends BaseService {
     this.logger.debug(`Logging in with OAuth: ${JSON.stringify(profile)}`);
     let user: UserAdmin | undefined = await this.userRepository.getByOAuthId(profile.sub);
 
-    // link by email
-    if (!user && profile.email) {
+    if (!user && profile.email && profile.email_verified === true) {
       const emailUser = await this.userRepository.getByEmail(profile.email);
       if (emailUser) {
         if (emailUser.oauthId) {
@@ -557,7 +580,10 @@ export class AuthService extends BaseService {
     return cookies[ImmichCookie.OAuthCodeVerifier] || null;
   }
 
-  async validateSharedLinkKey(key: string | string[]): Promise<AuthDto> {
+  async validateSharedLinkKey(
+    key: string | string[],
+    options?: { headers?: IncomingHttpHeaders; enforcePassword?: boolean },
+  ): Promise<AuthDto> {
     key = Array.isArray(key) ? key[0] : key;
 
     const bytes = Buffer.from(key, key.length === 100 ? 'hex' : 'base64url');
@@ -566,10 +592,17 @@ export class AuthService extends BaseService {
       throw new UnauthorizedException('Invalid share key');
     }
 
+    if (options?.enforcePassword) {
+      this.verifySharedLinkPassword(sharedLink, options.headers);
+    }
+
     return { user: sharedLink.user, sharedLink };
   }
 
-  async validateSharedLinkSlug(slug: string | string[]): Promise<AuthDto> {
+  async validateSharedLinkSlug(
+    slug: string | string[],
+    options?: { headers?: IncomingHttpHeaders; enforcePassword?: boolean },
+  ): Promise<AuthDto> {
     slug = Array.isArray(slug) ? slug[0] : slug;
 
     const sharedLink = await this.sharedLinkRepository.getBySlug(slug);
@@ -577,7 +610,32 @@ export class AuthService extends BaseService {
       throw new UnauthorizedException('Invalid share slug');
     }
 
+    if (options?.enforcePassword) {
+      this.verifySharedLinkPassword(sharedLink, options.headers);
+    }
+
     return { user: sharedLink.user, sharedLink };
+  }
+
+  private verifySharedLinkPassword(sharedLink: AuthSharedLink, headers?: IncomingHttpHeaders): void {
+    if (!sharedLink.password) {
+      return;
+    }
+
+    const cookies = parseCookie(headers?.cookie || '');
+    const tokens = cookies[ImmichCookie.SharedLinkToken]?.split(',').filter(Boolean) || [];
+    const expected = Buffer.from(
+      this.cryptoRepository.hashSha256(`${sharedLink.id}-${sharedLink.password}`).toString('base64'),
+    );
+
+    const isAuthorized = tokens.some((token) => {
+      const candidate = Buffer.from(token);
+      return candidate.length === expected.length && timingSafeEqual(candidate, expected);
+    });
+
+    if (!isAuthorized) {
+      throw new UnauthorizedException('Password required');
+    }
   }
 
   private isValidSharedLink(
@@ -657,9 +715,16 @@ export class AuthService extends BaseService {
       throw new BadRequestException('This endpoint can only be used with a session token');
     }
 
+    this.pinRateLimiter.assertAllowed(auth.user.id);
     const user = await this.userRepository.getForPinCode(auth.user.id);
-    this.validatePinCode(user, { pinCode: dto.pinCode });
+    try {
+      this.validatePinCode(user, { pinCode: dto.pinCode });
+    } catch (error) {
+      this.pinRateLimiter.recordFailure(auth.user.id);
+      throw error;
+    }
 
+    this.pinRateLimiter.reset(auth.user.id);
     await this.sessionRepository.update(auth.session.id, {
       pinExpiresAt: DateTime.now().plus({ minutes: 15 }).toJSDate(),
     });

@@ -2,6 +2,9 @@ import { Body, Controller, Delete, Get, Next, Param, Post, Res, UploadedFile, Us
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import type { NextFunction, Response } from 'express';
+import { diskStorage } from 'multer';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import {
   DatabaseBackupDeleteDto,
@@ -92,7 +95,15 @@ export class DatabaseBackupController {
     description: 'Uploads .sql/.sql.gz file to restore backup from',
     history: new HistoryBuilder().added('v2.5.0').alpha('v2.5.0'),
   })
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: tmpdir(),
+        filename: (_req, _file, callback) => callback(null, `immich-backup-upload-${randomUUID()}`),
+      }),
+      limits: { fileSize: 10 * 1024 * 1024 * 1024 },
+    }),
+  )
   uploadDatabaseBackup(
     @UploadedFile()
     file: Express.Multer.File,

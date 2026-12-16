@@ -95,9 +95,9 @@ services:
       IMMICH_THIRD_PARTY_SUPPORT_URL: https://docs.immich.app/community-guides
       IMMICH_HELMET_FILE: 'true'
     ports:
-      - 9230:9230
-      - 9231:9231
-      - 2283:2283
+      - 127.0.0.1:9230:9230
+      - 127.0.0.1:9231:9231
+      - 127.0.0.1:2283:2283
     depends_on:
       immich-init:
         condition: service_healthy
@@ -122,8 +122,8 @@ services:
     env_file:
       - .env
     ports:
-      - 3000:3000
-      - 24678:24678
+      - 127.0.0.1:3000:3000
+      - 127.0.0.1:24678:24678
     restart: unless-stopped
     depends_on:
       immich-init:
@@ -143,7 +143,7 @@ services:
       args:
         - DEVICE=cpu # set to one of [armnn, cuda, rocm, openvino, openvino-wsl, rknn] for accelerated inference
     ports:
-      - 3003:3003
+      - 127.0.0.1:3003:3003
     volumes:
       - ../machine-learning/immich_ml:/usr/src/immich_ml
       - model_cache:/cache
@@ -174,7 +174,7 @@ services:
     volumes:
       - ${UPLOAD_LOCATION}/postgres:/var/lib/postgresql/data
     ports:
-      - 5432:5432
+      - 127.0.0.1:5432:5432
     shm_size: 128mb
     healthcheck:
       disable: false

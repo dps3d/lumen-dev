@@ -18,6 +18,14 @@ services:
   immich-server:
     container_name: lumen_server
     image: lumen-server:latest
+    user: '${PUID:-1000}:${PGID:-1000}'
+    group_add:
+      - video
+      - render
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
     extends:
       file: hwaccel.transcoding.yml
       service: quicksync
@@ -29,8 +37,10 @@ services:
       - /etc/localtime:/etc/localtime:ro
     env_file:
       - .env
+    environment:
+      IMMICH_HELMET_FILE: 'true'
     ports:
-      - 2283:2283
+      - '${IMMICH_BIND_IP:-127.0.0.1}:2283:2283'
     depends_on:
       - redis
       - database
@@ -42,6 +52,11 @@ services:
   immich-machine-learning:
     container_name: lumen_machine_learning
     image: lumen-machine-learning:latest
+    user: '${PUID:-1000}:${PGID:-1000}'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
     build:
       context: ../machine-learning
       dockerfile: Dockerfile
@@ -63,14 +78,32 @@ services:
   redis:
     container_name: lumen_redis
     image: docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
+    user: '${PUID:-1000}:${PGID:-1000}'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+    env_file:
+      - .env
+    command:
+      - /bin/sh
+      - -c
+      - 'if [ -n "$$REDIS_PASSWORD" ]; then exec valkey-server --requirepass "$$REDIS_PASSWORD"; else exec valkey-server; fi'
     mem_limit: 256m
     healthcheck:
-      test: redis-cli ping | grep -q PONG || exit 1
+      test:
+        - CMD-SHELL
+        - 'if [ -n "$$REDIS_PASSWORD" ]; then valkey-cli -a "$$REDIS_PASSWORD" ping | grep -q PONG; else valkey-cli ping | grep -q PONG; fi'
     restart: unless-stopped
 
   database:
     container_name: lumen_postgres
     image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
+    user: '${PUID:-1000}:${PGID:-1000}'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
     env_file:
       - .env
     environment:

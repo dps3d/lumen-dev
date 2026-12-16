@@ -31,6 +31,7 @@ import { AssetService } from 'src/services/asset.service.js';
 import { BaseService } from 'src/services/base.service.js';
 import { TagService } from 'src/services/tag.service.js';
 import type { JobOf } from 'src/types.js';
+import { assertSafeExternalUrl } from 'src/utils/ssrf.js';
 import { isAllowedHost } from 'src/utils/workflow.js';
 
 const dummy = () => {
@@ -93,12 +94,17 @@ export class WorkflowExecutionService extends BaseService {
         },
       ]
     >(async (authDto, context, args) => {
-      const hostname = new URL(args[0]).hostname;
-      if (!isAllowedHost(hostname, context.allowedHosts)) {
+      const parsedUrl = await assertSafeExternalUrl(args[0]);
+      if (!isAllowedHost(parsedUrl.hostname, context.allowedHosts)) {
         throw new Error('Hostname did not match any listed in methods[].allowedHosts in the plugin manifest');
       }
 
-      const res = await fetch(...args);
+      const [url, options] = args;
+      const res = await fetch(url, {
+        ...options,
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000),
+      });
 
       return {
         ok: res.ok,

@@ -58,7 +58,22 @@ export const OAuthProfileSchema = z.object({
   }),
   sub: z.string(),
   email: z.string().trim().toLowerCase().optional().catch(undefined),
-  email_verified: z.coerce.boolean().optional().catch(undefined),
+  email_verified: z
+    .union([
+      z.boolean(),
+      z.string().transform((value) => {
+        const normalized = value.trim().toLowerCase();
+        if (normalized === 'true') {
+          return true;
+        }
+        if (normalized === 'false') {
+          return false;
+        }
+        return undefined;
+      }),
+    ])
+    .optional()
+    .catch(undefined),
   name: z.string().trim().optional().catch(undefined),
   given_name: z.string().trim().optional().catch(undefined),
   family_name: z.string().trim().optional().catch(undefined),
