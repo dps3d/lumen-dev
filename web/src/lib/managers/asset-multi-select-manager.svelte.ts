@@ -35,9 +35,11 @@ export class AssetMultiSelectManager {
 
   constructor(options?: AssetMultiSelectOptions) {
     const { resetOnNavigate = false } = options ?? {};
-    if (resetOnNavigate) {
-      this.#unsubscribe = eventManager.on({ AppNavigate: () => this.clear() });
-    }
+    this.#unsubscribe = eventManager.on({
+      ...(resetOnNavigate ? { AppNavigate: () => this.clear() } : {}),
+      SessionLocked: () => this.clear(),
+      AuthLogout: () => this.clear(),
+    });
   }
 
   destroy() {

@@ -106,10 +106,38 @@ export class WorkflowExecutionService extends BaseService {
         signal: AbortSignal.timeout(10_000),
       });
 
+      const MAX_WEBHOOK_RESPONSE_BYTES = 2 * 1024 * 1024;
+      const contentLength = Number(res.headers.get('content-length') || 0);
+      if (contentLength > MAX_WEBHOOK_RESPONSE_BYTES) {
+        await res.body?.cancel();
+        throw new Error('Webhook response exceeds maximum allowed size');
+      }
+
+      let body = '';
+      if (res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let totalBytes = 0;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_WEBHOOK_RESPONSE_BYTES) {
+            await reader.cancel();
+            throw new Error('Webhook response exceeds maximum allowed size');
+          }
+          body += decoder.decode(value, { stream: true });
+        }
+        body += decoder.decode();
+      }
+
       return {
         ok: res.ok,
         status: res.status,
-        body: await res.text(),
+        body,
       };
     });
     const bulkTagAssets = this.wrap<[dto: TagBulkAssetsDto]>((authDto, ctx, args) =>

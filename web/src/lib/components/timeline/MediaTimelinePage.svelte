@@ -79,14 +79,16 @@
   const memoryLane = createQuery(() => searchMemoriesQuery(memoryLaneFilters));
 
   const items = $derived(
-    (memoryLane.data ?? []).map((memory) => ({
-      id: memory.id,
-      title: $memoryLaneTitle(memory),
-      href: Route.viewMemory({ id: memory.id, assetId: memory.assets[0].id }),
-      alt: $t('memory_lane_title', { values: { title: $getAltText(toTimelineAsset(memory.assets[0])) } }),
-      src: getAssetMediaUrl({ id: memory.assets[0].id }),
-      type: memory.type,
-    })),
+    (memoryLane.data ?? [])
+      .filter((memory) => memory.assets.length > 0)
+      .map((memory) => ({
+        id: memory.id,
+        title: $memoryLaneTitle(memory),
+        href: Route.viewMemory({ id: memory.id, assetId: memory.assets[0].id }),
+        alt: $t('memory_lane_title', { values: { title: $getAltText(toTimelineAsset(memory.assets[0])) } }),
+        src: getAssetMediaUrl({ id: memory.assets[0].id }),
+        type: memory.type,
+      })),
   );
 </script>
 

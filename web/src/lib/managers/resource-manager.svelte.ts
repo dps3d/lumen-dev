@@ -7,7 +7,10 @@ type ResourceEvent = { changed: string[]; deleted: string[]; correlationId?: str
 type DeleteListener = { path: string[]; onDelete: () => void };
 
 class ResourceManager {
-  #clientId = crypto.randomUUID().split('-', 1)[0];
+  #clientId =
+    typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().split('-', 1)[0]
+      : Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
   #requestCount = 0;
   #pendingPaths = new Set<string>();
   #flushTimer?: ReturnType<typeof setTimeout>;

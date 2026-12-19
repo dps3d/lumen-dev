@@ -9,6 +9,28 @@ const INSPECTOR_STORAGE_KEY = 'lumen-inspector-open';
 const STUDIO_SIDEBAR_STORAGE_KEY = 'lumen-studio-sidebar-open';
 const MODE_ANIMATION_STORAGE_KEY = 'lumen-mode-animation';
 
+const safeGetStorage = (key: string): string | null => {
+  if (!browser) {
+    return null;
+  }
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+const safeSetStorage = (key: string, value: string): void => {
+  if (!browser) {
+    return;
+  }
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage access errors in restricted/private browser contexts
+  }
+};
+
 class LumenUiStore {
   mode = $state<LumenUiMode>('cinema');
   inspectorOpen = $state(true);
@@ -35,22 +57,22 @@ class LumenUiStore {
 
   constructor() {
     if (browser) {
-      const savedMode = localStorage.getItem(MODE_STORAGE_KEY);
+      const savedMode = safeGetStorage(MODE_STORAGE_KEY);
       if (savedMode === 'studio' || savedMode === 'cinema') {
         this.mode = savedMode;
       }
 
-      const savedInspector = localStorage.getItem(INSPECTOR_STORAGE_KEY);
+      const savedInspector = safeGetStorage(INSPECTOR_STORAGE_KEY);
       if (savedInspector !== null) {
         this.inspectorOpen = savedInspector === 'true';
       }
 
-      const savedStudioSidebar = localStorage.getItem(STUDIO_SIDEBAR_STORAGE_KEY);
+      const savedStudioSidebar = safeGetStorage(STUDIO_SIDEBAR_STORAGE_KEY);
       if (savedStudioSidebar !== null) {
         this.studioSidebarOpen = savedStudioSidebar === 'true';
       }
 
-      const savedAnim = localStorage.getItem(MODE_ANIMATION_STORAGE_KEY);
+      const savedAnim = safeGetStorage(MODE_ANIMATION_STORAGE_KEY);
       if (savedAnim !== null) {
         this.modeAnimationEnabled = savedAnim === 'true';
       }
@@ -87,9 +109,7 @@ class LumenUiStore {
     }
     sidebarStore.reset();
     this.#applyDomAttribute(mode);
-    if (browser) {
-      localStorage.setItem(MODE_STORAGE_KEY, mode);
-    }
+    safeSetStorage(MODE_STORAGE_KEY, mode);
   }
 
   setMode(mode: LumenUiMode) {
@@ -135,9 +155,7 @@ class LumenUiStore {
 
   toggleInspector() {
     this.inspectorOpen = !this.inspectorOpen;
-    if (browser) {
-      localStorage.setItem(INSPECTOR_STORAGE_KEY, String(this.inspectorOpen));
-    }
+    safeSetStorage(INSPECTOR_STORAGE_KEY, String(this.inspectorOpen));
   }
 
   toggleDesktopSidebar() {
@@ -146,17 +164,13 @@ class LumenUiStore {
       this.cinemaSidebarOpen = !this.cinemaSidebarOpen;
     } else {
       this.studioSidebarOpen = !this.studioSidebarOpen;
-      if (browser) {
-        localStorage.setItem(STUDIO_SIDEBAR_STORAGE_KEY, String(this.studioSidebarOpen));
-      }
+      safeSetStorage(STUDIO_SIDEBAR_STORAGE_KEY, String(this.studioSidebarOpen));
     }
   }
 
   setModeAnimationEnabled(enabled: boolean) {
     this.modeAnimationEnabled = enabled;
-    if (browser) {
-      localStorage.setItem(MODE_ANIMATION_STORAGE_KEY, String(enabled));
-    }
+    safeSetStorage(MODE_ANIMATION_STORAGE_KEY, String(enabled));
   }
 
   toggleInspectorPin() {

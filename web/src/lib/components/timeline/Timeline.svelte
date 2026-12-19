@@ -117,7 +117,11 @@
   let timelineScrollPercent: number = $state(0);
   let scrubberWidth = $state(0);
 
-  const isEmpty = $derived(timelineManager.isInitialized && timelineManager.months.length === 0);
+  const isEmpty = $derived(
+    timelineManager.isInitialized &&
+      (timelineManager.months.length === 0 ||
+        (timelineManager.months.every((month) => month.isLoaded) && timelineManager.assetCount === 0)),
+  );
   const maxMd = $derived(mediaQueryManager.maxMd);
   const usingMobileDevice = $derived(mediaQueryManager.pointerCoarse);
 

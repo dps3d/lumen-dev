@@ -39,6 +39,17 @@
   const serverConfig = $derived(queries.serverConfig.data);
 
   const ALLOWED_LOGIN_MESSAGE_TAGS = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'BR', 'P', 'SPAN', 'A']);
+  const DROPPED_LOGIN_MESSAGE_TAGS = new Set([
+    'SCRIPT',
+    'STYLE',
+    'IFRAME',
+    'OBJECT',
+    'EMBED',
+    'TEMPLATE',
+    'NOSCRIPT',
+    'SVG',
+    'MATH',
+  ]);
   const SAFE_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 
   const sanitizeLoginMessageHtml = (raw: string): string => {
@@ -56,6 +67,9 @@
       }
 
       const element = node as Element;
+      if (DROPPED_LOGIN_MESSAGE_TAGS.has(element.tagName)) {
+        return null;
+      }
       if (!ALLOWED_LOGIN_MESSAGE_TAGS.has(element.tagName)) {
         const fragment = document.createDocumentFragment();
         for (const child of element.childNodes) {

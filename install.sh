@@ -23,18 +23,35 @@ download_dot_env_file() {
   "${Curl[@]}" "$RepoUrl"/example.env -o ./.env
 }
 
-generate_random_password() {
-  echo "Generate random password for .env file..."
+generate_secure_secret() {
+  local secret
   if command -v openssl >/dev/null 2>&1; then
-    rand_pass=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 32)
+    secret=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 32)
   else
-    rand_pass=$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32)
+    secret=$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32)
   fi
-  if [ "${#rand_pass}" -lt 24 ]; then
-    echo "Failed to generate cryptographically secure database password" >&2
+  if [ "${#secret}" -lt 24 ]; then
     return 1
   fi
-  sed -i -e "s/DB_PASSWORD=postgres/DB_PASSWORD=${rand_pass}/" -e "s/DB_PASSWORD=CHANGE_ME_TO_STRONG_RANDOM_PASSWORD/DB_PASSWORD=${rand_pass}/" ./.env
+  printf '%s' "$secret"
+}
+
+generate_random_password() {
+  echo "Generate random passwords for .env file..."
+  local rand_pass redis_pass
+  rand_pass=$(generate_secure_secret) || {
+    echo "Failed to generate cryptographically secure database password" >&2
+    return 1
+  }
+  redis_pass=$(generate_secure_secret) || {
+    echo "Failed to generate cryptographically secure Redis password" >&2
+    return 1
+  }
+  sed -i \
+    -e "s/DB_PASSWORD=postgres/DB_PASSWORD=${rand_pass}/" \
+    -e "s/DB_PASSWORD=CHANGE_ME_TO_STRONG_RANDOM_PASSWORD/DB_PASSWORD=${rand_pass}/" \
+    -e "s/REDIS_PASSWORD=CHANGE_ME_TO_STRONG_REDIS_PASSWORD/REDIS_PASSWORD=${redis_pass}/" \
+    ./.env
 }
 
 start_docker_compose() {

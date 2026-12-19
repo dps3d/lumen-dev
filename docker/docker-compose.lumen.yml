@@ -4,8 +4,10 @@
 # Запуск на сервері:
 #   cp docker/example.env docker/.env
 #   # У docker/.env вкажи:
-#   #   DB_DATA_LOCATION=/шлях/на/ssd/postgres    (БД тримати на SSD для швидкодії)
-#   #   UPLOAD_LOCATION=/шлях/на/hdd/lumen-photos (оригінали фото/відео на великому диску)
+#   #   DB_DATA_LOCATION=/шлях/на/ssd/postgres       (БД тримати на SSD для швидкодії)
+#   #   ML_CACHE_LOCATION=/шлях/на/ssd/model-cache   (кеш ML-моделей на SSD, власник PUID:PGID)
+#   #   UPLOAD_LOCATION=/шлях/на/hdd/lumen-photos    (оригінали фото/відео на великому диску)
+#   #   VIDEO_GID / RENDER_GID — числові GID хоста (`getent group video render`)
 #   docker compose -f docker/docker-compose.lumen.yml up -d --build
 #
 # Апаратне транскодування (Intel QuickSync / HD Graphics 630):
@@ -20,8 +22,8 @@ services:
     image: lumen-server:latest
     user: '${PUID:-1000}:${PGID:-1000}'
     group_add:
-      - video
-      - render
+      - '${VIDEO_GID:-44}'
+      - '${RENDER_GID:-992}'
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -42,8 +44,10 @@ services:
     ports:
       - '${IMMICH_BIND_IP:-127.0.0.1}:2283:2283'
     depends_on:
-      - redis
-      - database
+      redis:
+        condition: service_healthy
+      database:
+        condition: service_healthy
     mem_limit: 2048m
     restart: unless-stopped
     healthcheck:
@@ -63,7 +67,7 @@ services:
       args:
         - DEVICE=cpu
     volumes:
-      - model-cache:/cache
+      - ${ML_CACHE_LOCATION:-./model-cache}:/cache
     env_file:
       - .env
     environment:
@@ -93,7 +97,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - 'if [ -n "$$REDIS_PASSWORD" ]; then valkey-cli -a "$$REDIS_PASSWORD" ping | grep -q PONG; else valkey-cli ping | grep -q PONG; fi'
+        - 'if [ -n "$$REDIS_PASSWORD" ]; then REDISCLI_AUTH="$$REDIS_PASSWORD" valkey-cli ping | grep -q PONG; else valkey-cli ping | grep -q PONG; fi'
     restart: unless-stopped
 
   database:
@@ -118,6 +122,3 @@ services:
     restart: unless-stopped
     healthcheck:
       disable: false
-
-volumes:
-  model-cache:

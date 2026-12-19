@@ -50,6 +50,7 @@
 
   let cinemaHeaderHidden = $state(false);
   let lastScrollTop = 0;
+  let lastScrollTarget: HTMLElement | null = null;
 
   const hasPersistentShell = $derived(
     Boolean(page.route.id) && !NON_SHELL_ROUTE_PREFIXES.some((prefix) => page.route.id?.startsWith(prefix)),
@@ -80,6 +81,7 @@
     void page.url.pathname;
     cinemaHeaderHidden = false;
     lastScrollTop = 0;
+    lastScrollTarget = null;
   });
 
   onMount(() => {
@@ -97,6 +99,11 @@
       }
 
       const currentTop = target.scrollTop;
+      if (target !== lastScrollTarget) {
+        lastScrollTarget = target;
+        lastScrollTop = currentTop;
+        return;
+      }
       const delta = currentTop - lastScrollTop;
 
       if (currentTop <= 16 || delta < -6) {

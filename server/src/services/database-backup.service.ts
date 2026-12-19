@@ -4,6 +4,7 @@ import { DateTime } from 'luxon';
 import path, { basename } from 'node:path';
 import { Duplex, PassThrough, Readable, Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { StringDecoder } from 'node:string_decoder';
 import { coerce, satisfies } from 'semver';
 import { serverVersion } from 'src/constants.js';
 import { StorageCore } from 'src/cores/storage.core.js';
@@ -283,6 +284,10 @@ export class DatabaseBackupService {
   }
 
   async uploadBackup(file: Express.Multer.File): Promise<void> {
+    if (!file) {
+      throw new BadRequestException('No backup file provided');
+    }
+
     const backupsFolder = StorageCore.getBaseFolder(StorageFolder.Backups);
     const fn = basename(file.originalname);
     if (!isValidDatabaseBackupName(fn)) {
@@ -294,15 +299,19 @@ export class DatabaseBackupService {
 
     const filePath = path.join(backupsFolder, `uploaded-${fn}`);
     if (file.path) {
+      let moved = false;
       try {
         await this.storageRepository.rename(file.path, filePath);
+        moved = true;
       } catch (error: any) {
         if (error?.code === 'EXDEV') {
           await this.storageRepository.copyFile(file.path, filePath);
-          await this.storageRepository.unlink(file.path).catch(() => {});
         } else {
-          await this.storageRepository.unlink(file.path).catch(() => {});
           throw error;
+        }
+      } finally {
+        if (!moved) {
+          await this.storageRepository.unlink(file.path).catch(() => {});
         }
       }
     } else {
@@ -633,56 +642,234 @@ function createSqlProgressStreams(cb: (progress: number) => void) {
 
 function createSqlMetaCommandGuardStream(isPgClusterDump: boolean) {
   let inCopyData = false;
+  let blockCommentDepth = 0;
+  let inSingleQuote = false;
+  let isEscapeString = false;
+  let inDoubleQuote = false;
+  let dollarTag: string | null = null;
+  let statementHead: string | null = null;
+  let statementWordCount = 0;
+  let copyDirection: 'FROM' | 'TO' | null = null;
+  let sawCopyFromStdin = false;
   let remainder = '';
+
+  const decoder = new StringDecoder('utf8');
   const allowedConnectRegex = /^\\c(?:onnect)?\s+[A-Za-z0-9_-]+$/;
   const allowedRestrictRegex = /^\\(?:un)?restrict\s+[A-Za-z0-9_-]+$/;
-  const copyFromStdinRegex = /\bCOPY\b[\s\S]*\bFROM\s+stdin\b/i;
+  const dollarTagRegex = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/;
+
+  const resetStatement = () => {
+    statementHead = null;
+    statementWordCount = 0;
+    copyDirection = null;
+    sawCopyFromStdin = false;
+  };
 
   const validateLine = (line: string) => {
-    const trimmed = line.trim();
+    const lineNoCr = line.endsWith('\r') ? line.slice(0, -1) : line;
+
     if (inCopyData) {
-      if (trimmed === String.raw`\.`) {
+      if (lineNoCr === String.raw`\.`) {
         inCopyData = false;
       }
       return;
     }
 
-    if (copyFromStdinRegex.test(trimmed)) {
+    const trimmed = lineNoCr.trim();
+    let hasCodeBeforeMeta = false;
+    let enterCopyAfterLine = false;
+    let i = 0;
+
+    while (i < lineNoCr.length) {
+      const ch = lineNoCr[i];
+      const next = lineNoCr[i + 1];
+
+      if (blockCommentDepth > 0) {
+        if (ch === '/' && next === '*') {
+          blockCommentDepth++;
+          i += 2;
+        } else if (ch === '*' && next === '/') {
+          blockCommentDepth--;
+          i += 2;
+        } else {
+          i++;
+        }
+        continue;
+      }
+
+      if (inSingleQuote) {
+        if (isEscapeString && ch === '\\') {
+          i += 2;
+        } else if (ch === "'") {
+          if (next === "'") {
+            i += 2;
+          } else {
+            inSingleQuote = false;
+            isEscapeString = false;
+            i++;
+          }
+        } else {
+          i++;
+        }
+        continue;
+      }
+
+      if (inDoubleQuote) {
+        if (ch === '"') {
+          if (next === '"') {
+            i += 2;
+          } else {
+            inDoubleQuote = false;
+            i++;
+          }
+        } else {
+          i++;
+        }
+        continue;
+      }
+
+      if (dollarTag !== null) {
+        if (lineNoCr.startsWith(dollarTag, i)) {
+          i += dollarTag.length;
+          dollarTag = null;
+        } else {
+          i++;
+        }
+        continue;
+      }
+
+      // Whitespace
+      if (ch === ' ' || ch === '\t' || ch === '\f' || ch === '\v') {
+        i++;
+        continue;
+      }
+
+      // Single-line SQL comment
+      if (ch === '-' && next === '-') {
+        break;
+      }
+
+      // Block comment start
+      if (ch === '/' && next === '*') {
+        blockCommentDepth++;
+        hasCodeBeforeMeta = true;
+        i += 2;
+        continue;
+      }
+
+      // psql meta-command anywhere outside quotes/comments
+      if (ch === '\\') {
+        const isStandaloneAllowed =
+          !hasCodeBeforeMeta &&
+          (trimmed === String.raw`\.` ||
+            allowedRestrictRegex.test(trimmed) ||
+            (isPgClusterDump && allowedConnectRegex.test(trimmed)));
+
+        if (!isStandaloneAllowed) {
+          throw new BadRequestException('Disallowed psql meta-command in SQL backup');
+        }
+        return;
+      }
+
+      // String / identifier / dollar-quoted literals
+      if (ch === "'") {
+        const prev = i > 0 ? lineNoCr[i - 1] : '';
+        const prevPrev = i > 1 ? lineNoCr[i - 2] : '';
+        isEscapeString = (prev === 'e' || prev === 'E') && !/[A-Za-z0-9_$]/.test(prevPrev);
+        inSingleQuote = true;
+        hasCodeBeforeMeta = true;
+        i++;
+        continue;
+      }
+
+      if (ch === '"') {
+        inDoubleQuote = true;
+        hasCodeBeforeMeta = true;
+        i++;
+        continue;
+      }
+
+      if (ch === '$') {
+        const tagMatch = dollarTagRegex.exec(lineNoCr.slice(i));
+        if (tagMatch) {
+          dollarTag = tagMatch[0];
+          hasCodeBeforeMeta = true;
+          i += dollarTag.length;
+          continue;
+        }
+      }
+
+      if (ch === ';') {
+        if (sawCopyFromStdin) {
+          enterCopyAfterLine = true;
+        }
+        resetStatement();
+        hasCodeBeforeMeta = true;
+        i++;
+        continue;
+      }
+
+      if (/[A-Za-z_]/.test(ch)) {
+        let end = i + 1;
+        while (end < lineNoCr.length && /[A-Za-z0-9_$]/.test(lineNoCr[end])) {
+          end++;
+        }
+        const word = lineNoCr.slice(i, end).toUpperCase();
+        hasCodeBeforeMeta = true;
+        enterCopyAfterLine = false;
+
+        if (statementHead === null) {
+          statementHead = word;
+          statementWordCount = 1;
+        } else {
+          statementWordCount++;
+          if (statementHead === 'ALTER' && statementWordCount === 2 && word === 'SYSTEM') {
+            throw new BadRequestException('Disallowed ALTER SYSTEM statement in SQL backup');
+          }
+          if (statementHead === 'COPY') {
+            if (word === 'FROM' || word === 'TO') {
+              copyDirection = word;
+            } else if (copyDirection !== null) {
+              if (word === 'PROGRAM') {
+                throw new BadRequestException('Disallowed COPY PROGRAM statement in SQL backup');
+              }
+              if (copyDirection === 'FROM' && word === 'STDIN') {
+                sawCopyFromStdin = true;
+              }
+              copyDirection = null;
+            }
+          }
+        }
+
+        i = end;
+        continue;
+      }
+
+      hasCodeBeforeMeta = true;
+      enterCopyAfterLine = false;
+      i++;
+    }
+
+    if (enterCopyAfterLine && blockCommentDepth === 0 && !inSingleQuote && !inDoubleQuote && dollarTag === null) {
       inCopyData = true;
-      return;
     }
-
-    if (!trimmed.startsWith('\\')) {
-      return;
-    }
-
-    if (trimmed === String.raw`\.`) {
-      return;
-    }
-
-    if (isPgClusterDump && allowedConnectRegex.test(trimmed)) {
-      return;
-    }
-
-    if (allowedRestrictRegex.test(trimmed)) {
-      return;
-    }
-
-    throw new BadRequestException('Disallowed psql meta-command in SQL backup');
   };
 
   return new Transform({
     transform(chunk: Buffer | string, _encoding, callback) {
       try {
-        const text = remainder + (typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
+        const decoded = typeof chunk === 'string' ? chunk : decoder.write(chunk);
+        const text = remainder + decoded;
         const lines = text.split('\n');
         remainder = lines.pop() ?? '';
 
-        for (const line of lines) {
-          validateLine(line);
+        if (lines.length > 0) {
+          for (const line of lines) {
+            validateLine(line);
+          }
+          this.push(`${lines.join('\n')}\n`);
         }
 
-        this.push(chunk);
         callback();
       } catch (error) {
         callback(error as Error);
@@ -690,8 +877,10 @@ function createSqlMetaCommandGuardStream(isPgClusterDump: boolean) {
     },
     flush(callback) {
       try {
+        remainder += decoder.end();
         if (remainder.length > 0) {
           validateLine(remainder);
+          this.push(remainder);
         }
         callback();
       } catch (error) {

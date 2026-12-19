@@ -66,8 +66,15 @@ export class SharedLinkService extends BaseService {
     const sharedLink = await this.findOrFail(auth.user.id, auth.sharedLink.id);
     const { id, password } = sharedLink;
 
-    if (password && !authTokens.includes(this.asToken({ id, password }))) {
-      throw new UnauthorizedException('Password required');
+    if (password) {
+      const expected = Buffer.from(this.asToken({ id, password }));
+      const isAuthorized = authTokens.some((token) => {
+        const candidate = Buffer.from(token);
+        return candidate.length === expected.length && timingSafeEqual(candidate, expected);
+      });
+      if (!isAuthorized) {
+        throw new UnauthorizedException('Password required');
+      }
     }
 
     return this.mapWithAlbumMetadata(sharedLink, { auth });

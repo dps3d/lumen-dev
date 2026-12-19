@@ -6,6 +6,7 @@ export class RateLimiter {
   constructor(
     private readonly maxAttempts: number,
     private readonly windowMs: number,
+    private readonly maxEntries = 10_000,
   ) {}
 
   assertAllowed(key: string): void {
@@ -20,6 +21,8 @@ export class RateLimiter {
     const now = Date.now();
     const recent = this.getRecent(key, now);
     recent.push(now);
+    // Refresh insertion order so LRU eviction drops the stalest entries first
+    this.attempts.delete(key);
     this.attempts.set(key, recent);
     this.pruneIfNeeded(now);
   }
@@ -45,7 +48,7 @@ export class RateLimiter {
   }
 
   private pruneIfNeeded(now: number): void {
-    if (this.attempts.size <= 10_000) {
+    if (this.attempts.size <= this.maxEntries) {
       return;
     }
 
@@ -54,6 +57,15 @@ export class RateLimiter {
       if (timestamps.every((ts) => ts <= cutoff)) {
         this.attempts.delete(key);
       }
+    }
+
+    // Hard cap to prevent unbounded memory growth under random-key flooding
+    while (this.attempts.size > this.maxEntries) {
+      const oldestKey = this.attempts.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      this.attempts.delete(oldestKey);
     }
   }
 }

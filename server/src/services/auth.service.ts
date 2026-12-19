@@ -66,10 +66,12 @@ export type ValidateRequest = {
 @Injectable()
 export class AuthService extends BaseService {
   private loginRateLimiter = new RateLimiter(10, 15 * 60 * 1000);
+  private loginIpRateLimiter = new RateLimiter(30, 15 * 60 * 1000);
   private pinRateLimiter = new RateLimiter(5, 15 * 60 * 1000);
 
   async login(dto: LoginCredentialDto, details: LoginDetails) {
     const rateLimitKey = `${details.clientIp}:${dto.email.toLowerCase()}`;
+    this.loginIpRateLimiter.assertAllowed(details.clientIp);
     this.loginRateLimiter.assertAllowed(rateLimitKey);
 
     const config = await this.getConfig({ withCache: false });
@@ -78,9 +80,12 @@ export class AuthService extends BaseService {
     }
 
     const user = await this.userRepository.getByEmail(dto.email, { withPassword: true });
+    // Always run bcrypt so response time is constant regardless of whether the email
+    // is registered, preventing timing-based user enumeration.
     const isAuthenticated = this.cryptoRepository.compareBcrypt(dto.password, user?.password ?? LOGIN_DUMMY_HASH);
 
     if (!user || !user.password || !isAuthenticated) {
+      this.loginIpRateLimiter.recordFailure(details.clientIp);
       this.loginRateLimiter.recordFailure(rateLimitKey);
       this.logger.warn(`Failed login attempt for user ${dto.email} from ip address ${details.clientIp}`);
       throw new UnauthorizedException('Incorrect email or password');
@@ -318,7 +323,8 @@ export class AuthService extends BaseService {
       this.getBearerToken(headers)) as string;
     const session = explicitSession || this.getCookieToken(headers);
     const apiKey = (headers[ImmichHeader.ApiKey] || queryParams[ImmichQuery.ApiKey]) as string;
-    const isSharedLinkLoginRoute = method?.toUpperCase() === 'POST' && uri?.endsWith('/shared-links/login');
+    const normalizedUri = uri?.replace(/\/+$/, '');
+    const isSharedLinkLoginRoute = method?.toUpperCase() === 'POST' && normalizedUri?.endsWith('/shared-links/login');
 
     if (shareKey) {
       return this.validateSharedLinkKey(shareKey, { headers, enforcePassword: !isSharedLinkLoginRoute });

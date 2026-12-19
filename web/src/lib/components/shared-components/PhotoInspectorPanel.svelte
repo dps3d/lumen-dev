@@ -75,9 +75,14 @@
       .join(' · '),
   );
 
-  const extBadge = $derived(
-    asset?.originalFileName?.split('.').pop()?.toUpperCase() ?? asset?.type ?? '',
-  );
+  const extBadge = $derived.by(() => {
+    const fileName = asset?.originalFileName;
+    const dotIndex = fileName ? fileName.lastIndexOf('.') : -1;
+    if (fileName && dotIndex > 0 && dotIndex < fileName.length - 1) {
+      return fileName.slice(dotIndex + 1).toUpperCase();
+    }
+    return asset?.type ?? '';
+  });
 
   const isOwner = $derived(Boolean(asset && authManager.authenticated && asset.ownerId === authManager.user.id));
   const isArchived = $derived(asset?.visibility === AssetVisibility.Archive);
@@ -99,16 +104,29 @@
     if (!asset) {
       return;
     }
-    const nextVisibility = isArchived ? AssetVisibility.Timeline : AssetVisibility.Archive;
+    const currentAsset = asset;
+    const wasArchived = isArchived;
+    const nextVisibility = wasArchived ? AssetVisibility.Timeline : AssetVisibility.Archive;
     await executeMutation(
       () =>
         updateAssetsMutation({
-          error: { toast: 'errors.unable_to_archive_unarchive', values: { archived: !isArchived } },
+          error: { toast: 'errors.unable_to_archive_unarchive', values: { archived: !wasArchived } },
         }),
-      [{ assetBulkUpdateDto: { ids: [asset.id], visibility: nextVisibility } }],
+      [{ assetBulkUpdateDto: { ids: [currentAsset.id], visibility: nextVisibility } }],
+      {
+        onSuccess: () => {
+          if (wasArchived) {
+            eventManager.emit('AssetsUnarchive', [toTimelineAsset({ ...currentAsset, visibility: nextVisibility })]);
+          } else {
+            eventManager.emit('AssetsArchive', [currentAsset.id]);
+          }
+          toastManager.primary(wasArchived ? $t('unarchive') : $t('archive'));
+          void queryClient.invalidateQueries({
+            queryKey: getAssetInfoQuery({ ...authManager.params, id: currentAsset.id }).queryKey,
+          });
+        },
+      },
     );
-    toastManager.primary(isArchived ? $t('unarchive') : $t('archive'));
-    await queryClient.invalidateQueries({ queryKey: getAssetInfoQuery({ ...authManager.params, id: asset.id }).queryKey });
   };
 
   const onMoveToTrash = async () => {
@@ -131,12 +149,17 @@
       return;
     }
 
-    await executeMutation(deleteAssetsMutation, [{ assetBulkDeleteDto: { ids: [id], force: isPermanent } }]);
-    if (lumenUiStore.lastInspectedAssetId === id) {
-      lumenUiStore.lastInspectedAssetId = null;
-      lumenUiStore.inspectorPinned = false;
-    }
-    toastManager.primary(isPermanent ? $t('delete') : $t('trash'));
+    await executeMutation(deleteAssetsMutation, [{ assetBulkDeleteDto: { ids: [id], force: isPermanent } }], {
+      onSuccess: () => {
+        eventManager.emit('AssetsDelete', [id]);
+        assetMultiSelectManager.removeAssetFromMultiselectGroup(id);
+        if (lumenUiStore.lastInspectedAssetId === id) {
+          lumenUiStore.lastInspectedAssetId = null;
+          lumenUiStore.inspectorPinned = false;
+        }
+        toastManager.primary(isPermanent ? $t('delete') : $t('trash'));
+      },
+    });
   };
 
   const onRestoreFromTrash = async () => {
@@ -147,6 +170,7 @@
     await executeMutation(restoreAssetsMutation, [{ bulkIdsDto: { ids: [id] } }], {
       onSuccess: () => {
         eventManager.emit('AssetsRestore', [id]);
+        assetMultiSelectManager.removeAssetFromMultiselectGroup(id);
         if (lumenUiStore.lastInspectedAssetId === id) {
           lumenUiStore.lastInspectedAssetId = null;
           lumenUiStore.inspectorPinned = false;

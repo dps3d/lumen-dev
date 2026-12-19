@@ -67,7 +67,12 @@
       return;
     }
 
-    await navigate({ targetRoute: 'current', assetId: startId });
+    const supportsCurrentViewer = Boolean(page.route.id?.endsWith('/[[assetId=id]]'));
+    if (supportsCurrentViewer) {
+      await navigate({ targetRoute: 'current', assetId: startId });
+    } else {
+      await navigate({ targetRoute: `${Route.all()}/photos/${startId}` });
+    }
     slideshowStore.slideshowState.set(SlideshowState.PlaySlideshow);
   };
 </script>
