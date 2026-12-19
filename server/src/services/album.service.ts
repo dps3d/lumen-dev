@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { OnEvent } from 'src/decorators.js';
 import {
   AddUsersDto,
   AlbumResponseDto,
@@ -15,12 +16,14 @@ import {
 import { BulkIdErrorReason, BulkIdResponseDto, BulkIdsDto } from 'src/dtos/asset-ids.response.dto.js';
 import { AuthDto, isMetadataHidden } from 'src/dtos/auth.dto.js';
 import { MapMarkerResponseDto } from 'src/dtos/map.dto.js';
-import { AlbumUserRole, Permission } from 'src/enum.js';
+import { AlbumUserRole, AssetVisibility, ImmichWorker, Permission } from 'src/enum.js';
 import { AlbumAssetCount } from 'src/repositories/album.repository.js';
+import type { ArgOf } from 'src/repositories/event.repository.js';
 import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
 import { addAssets, removeAssets } from 'src/utils/asset.util.js';
 import { asDateTimeString } from 'src/utils/date.js';
+import { LUMEN_PC_ALBUM_NAME, classifyLumenAsset } from 'src/utils/lumen-categorizer.js';
 import { findOrFail } from 'src/utils/misc.js';
 import { getPreferences } from 'src/utils/preferences.js';
 
@@ -386,6 +389,151 @@ export class AlbumService extends BaseService {
 
     await this.albumUserRepository.update({ albumId: id, userId }, { role: dto.role });
     this.resourceRepository.send({ userIds: getUserIds(album), changed: [Resource.album({ id })] });
+  }
+
+  private autoAlbumLocks = new Map<string, Promise<MapAlbumDto>>();
+
+  @OnEvent({ name: 'AppBootstrap', workers: [ImmichWorker.Microservices] })
+  onBootstrapAutoAlbums() {
+    void this.syncExistingAutoAlbums().catch((error) => {
+      this.logger.warn(`Lumen auto-album bootstrap sync failed: ${error}`);
+    });
+  }
+
+  @OnEvent({ name: 'AssetMetadataExtracted', workers: [ImmichWorker.Microservices] })
+  async onAssetMetadataExtractedForAutoAlbums({ assetId, source }: ArgOf<'AssetMetadataExtracted'>) {
+    if (source === 'sidecar-write') {
+      return;
+    }
+
+    try {
+      await this.autoCategorizeAsset(assetId, true);
+    } catch (error) {
+      this.logger.warn(`Lumen auto-album categorization failed for asset ${assetId}: ${error}`);
+    }
+  }
+
+  private async syncExistingAutoAlbums(): Promise<void> {
+    const affectedUsers = new Set<string>();
+    for await (const row of this.assetJobRepository.streamForMetadataExtraction(true)) {
+      const ownerChanged = await this.autoCategorizeAsset(row.id, false);
+      if (ownerChanged) {
+        affectedUsers.add(ownerChanged);
+      }
+    }
+
+    if (affectedUsers.size > 0) {
+      this.resourceRepository.send({
+        userIds: [...affectedUsers],
+        changed: [Resource.albums(), Resource.albumStatistics(), Resource.assets(), Resource.assetStatistics()],
+      });
+      this.logger.log(`Lumen auto-album bootstrap sync updated assets for ${affectedUsers.size} user(s)`);
+    }
+  }
+
+  private async ensureOwnedAutoAlbum(ownerId: string, albumName: string, initialAssetId: string): Promise<MapAlbumDto> {
+    const lockKey = `${ownerId}:${albumName.trim().toLowerCase()}`;
+    const pending = this.autoAlbumLocks.get(lockKey);
+    if (pending) {
+      return pending;
+    }
+
+    const task = (async () => {
+      const ownedAlbums = await this.albumRepository.getAll(ownerId, { isOwned: true });
+      const normalizedTarget = albumName.trim().toLowerCase();
+      const existing = ownedAlbums.find((album) => album.albumName.trim().toLowerCase() === normalizedTarget);
+      if (existing) {
+        return existing;
+      }
+
+      const userMetadata = await this.userRepository.getMetadata(ownerId);
+      return this.albumRepository.create(
+        {
+          albumName: albumName.trim(),
+          albumThumbnailAssetId: initialAssetId,
+          order: getPreferences(userMetadata).albums.defaultAssetOrder,
+        },
+        [],
+        [{ userId: ownerId, role: AlbumUserRole.Owner }],
+        ownerId,
+      );
+    })();
+
+    this.autoAlbumLocks.set(lockKey, task);
+    try {
+      return await task;
+    } finally {
+      this.autoAlbumLocks.delete(lockKey);
+    }
+  }
+
+  private async autoCategorizeAsset(assetId: string, notifyRealtime: boolean): Promise<string | null> {
+    const asset = await this.assetRepository.getById(assetId, { exifInfo: true });
+    if (!asset || asset.deletedAt || asset.visibility === AssetVisibility.Locked) {
+      return null;
+    }
+
+    const classification = classifyLumenAsset({
+      originalFileName: asset.originalFileName,
+      type: asset.type,
+      make: asset.exifInfo?.make,
+      model: asset.exifInfo?.model,
+    });
+
+    if (classification.albums.length === 0) {
+      return null;
+    }
+
+    const changedAlbumIds: string[] = [];
+    let addedToPcAlbum = false;
+
+    for (const albumName of classification.albums) {
+      const album = await this.ensureOwnedAutoAlbum(asset.ownerId, albumName, asset.id);
+      const existingIds = await this.albumRepository.getAssetIds(album.id, [asset.id]);
+      if (!existingIds.has(asset.id)) {
+        await this.albumRepository.addAssetIds(album.id, [asset.id]);
+        await this.albumRepository.update(
+          album.id,
+          {
+            id: album.id,
+            updatedAt: new Date(),
+            albumThumbnailAssetId: album.albumThumbnailAssetId ?? asset.id,
+          },
+          asset.ownerId,
+        );
+        changedAlbumIds.push(album.id);
+        if (albumName.toLowerCase() === LUMEN_PC_ALBUM_NAME.toLowerCase()) {
+          addedToPcAlbum = true;
+        }
+      }
+    }
+
+    let visibilityChanged = false;
+    if (classification.hideFromTimeline && addedToPcAlbum && asset.visibility === AssetVisibility.Timeline) {
+      await this.assetRepository.updateAll([asset.id], { visibility: AssetVisibility.Archive });
+      visibilityChanged = true;
+      if (notifyRealtime) {
+        this.websocketRepository.clientSend('on_asset_hidden', asset.ownerId, asset.id);
+      }
+    }
+
+    if (changedAlbumIds.length === 0 && !visibilityChanged) {
+      return null;
+    }
+
+    if (notifyRealtime) {
+      this.resourceRepository.send({
+        userIds: [asset.ownerId],
+        changed: [
+          Resource.albums(),
+          Resource.albumStatistics(),
+          ...changedAlbumIds.map((id) => Resource.album({ id })),
+          ...(visibilityChanged ? [Resource.assets(), Resource.assetStatistics()] : []),
+        ],
+      });
+    }
+
+    return asset.ownerId;
   }
 
   private findOrFail(id: string, authUserId: string) {
