@@ -26,6 +26,59 @@ export const uploadExecutionQueue = new ExecutorQueue({ concurrency: 2 });
 type FilePickerParam = { multiple?: boolean; extensions?: string[] };
 type FileUploadParam = { multiple?: boolean; albumId?: string };
 
+export type FileUploadOutcome = {
+  file: File;
+  status: 'uploaded' | 'duplicate' | 'error';
+  assetId?: string;
+};
+
+type DirectoryInputElement = HTMLInputElement & { webkitdirectory?: boolean };
+
+export const isSupportedMediaFile = (file: File, extensions = uploadManager.getExtensions()): boolean => {
+  const name = file.name.toLowerCase();
+  return extensions.some((extension) => name.endsWith(extension));
+};
+
+export const openFolderPicker = async (): Promise<File[]> => {
+  return new Promise<File[]>((resolve, reject) => {
+    try {
+      const folderSelector = document.createElement('input') as DirectoryInputElement;
+
+      folderSelector.type = 'file';
+      folderSelector.multiple = true;
+      folderSelector.webkitdirectory = true;
+      folderSelector.setAttribute('webkitdirectory', '');
+      folderSelector.setAttribute('directory', '');
+
+      folderSelector.addEventListener(
+        'change',
+        (e: Event) => {
+          folderSelector.remove();
+
+          const target = e.target as HTMLInputElement;
+          resolve(target.files ? [...target.files] : []);
+        },
+        { passive: true },
+      );
+
+      folderSelector.addEventListener(
+        'cancel',
+        () => {
+          folderSelector.remove();
+          resolve([]);
+        },
+        { passive: true },
+      );
+
+      folderSelector.hidden = true;
+      document.body.append(folderSelector);
+      folderSelector.click();
+    } catch (error) {
+      reject(error);
+    }
+  });
+};
+
 export const openFilePicker = async (options: FilePickerParam = {}) => {
   const { multiple = true, extensions } = options;
 
@@ -80,34 +133,62 @@ export const openFileUploadDialog = async (options: FileUploadParam = {}) => {
   return fileUploadHandler({ files, albumId });
 };
 
-type FileUploadHandlerParams = Omit<FileUploaderParams, 'deviceAssetId' | 'assetFile'> & {
-  files: File[];
+export const openFolderUploadDialog = async (options: { albumId?: string } = {}): Promise<FileUploadOutcome[]> => {
+  const files = await openFolderPicker();
+  if (files.length === 0) {
+    return [];
+  }
+
+  const extensions = uploadManager.getExtensions();
+  const mediaFiles = files.filter((file) => isSupportedMediaFile(file, extensions));
+  if (mediaFiles.length === 0) {
+    toastManager.info(get(t)('folder_sync_no_media_found'));
+    return [];
+  }
+
+  return fileUploadHandlerWithResults({
+    files: mediaFiles,
+    albumId: options.albumId,
+    silentUnsupported: true,
+  });
 };
 
-export const fileUploadHandler = async ({
+type FileUploadHandlerParams = Omit<FileUploaderParams, 'deviceAssetId' | 'assetFile'> & {
+  files: File[];
+  silentUnsupported?: boolean;
+};
+
+export const fileUploadHandlerWithResults = async ({
   files,
   albumId,
   isLockedAssets = false,
-}: FileUploadHandlerParams): Promise<string[]> => {
+  silentUnsupported = false,
+}: FileUploadHandlerParams): Promise<FileUploadOutcome[]> => {
   const extensions = uploadManager.getExtensions();
-  const promises = [];
+  const promises: Array<Promise<FileUploadOutcome>> = [];
   for (const file of files) {
-    const name = file.name.toLowerCase();
-    if (extensions.some((extension) => name.endsWith(extension))) {
+    if (isSupportedMediaFile(file, extensions)) {
       const deviceAssetId = getDeviceAssetId(file);
       uploadAssetsStore.addItem({ id: deviceAssetId, file, albumId });
       promises.push(
-        uploadExecutionQueue.addTask(() => fileUploader({ deviceAssetId, assetFile: file, albumId, isLockedAssets })),
+        uploadExecutionQueue.addTask(async () => {
+          const result = await fileUploader({ deviceAssetId, assetFile: file, albumId, isLockedAssets });
+          return { file, ...result };
+        }),
       );
-    } else {
+    } else if (!silentUnsupported) {
       toastManager.warning(get(t)('unsupported_file_type', { values: { file: file.name, type: file.type } }), {
         timeout: 10_000,
       });
     }
   }
 
-  const results = await Promise.all(promises);
-  return results.filter((result): result is string => !!result);
+  return Promise.all(promises);
+};
+
+export const fileUploadHandler = async (params: FileUploadHandlerParams): Promise<string[]> => {
+  const results = await fileUploadHandlerWithResults(params);
+  return results.map((result) => result.assetId).filter((assetId): assetId is string => !!assetId);
 };
 
 function getDeviceAssetId(asset: File) {
@@ -153,7 +234,7 @@ async function fileUploader({
   deviceAssetId,
   albumId,
   isLockedAssets = false,
-}: FileUploaderParams): Promise<string | undefined> {
+}: FileUploaderParams): Promise<{ assetId?: string; status: 'uploaded' | 'duplicate' | 'error' }> {
   const fileCreatedAt = new Date(assetFile.lastModified).toISOString();
   const $t = get(t);
   const wasInitiallyLoggedIn = !!authManager.authenticated;
@@ -242,17 +323,18 @@ async function fileUploader({
       }, 1000);
     }
 
-    return responseData.id;
+    return {
+      assetId: responseData.id,
+      status: responseData.status === AssetMediaStatus.Duplicate ? 'duplicate' : 'uploaded',
+    };
   } catch (error) {
-    // If the user store no longer holds a user, it means they have logged out
-    // In this case don't bother reporting any errors.
     if (wasInitiallyLoggedIn && !authManager.authenticated) {
-      return;
+      return { status: 'error' };
     }
 
     const errorMessage = handleError(error, $t('errors.unable_to_upload_file'));
     uploadAssetsStore.track('error');
     uploadAssetsStore.updateItem(deviceAssetId, { state: UploadState.ERROR, error: errorMessage });
-    return;
+    return { status: 'error' };
   }
 }

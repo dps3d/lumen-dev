@@ -7,6 +7,7 @@
   import NotificationPanel from '#lib/components/shared-components/navigation-bar/NotificationPanel.svelte';
   import SearchBar from '#lib/components/shared-components/search-bar/SearchBar.svelte';
   import SkipLink from '#lib/elements/SkipLink.svelte';
+  import FolderSyncModal from '#lib/modals/FolderSyncModal.svelte';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { createQuery } from '#lib/queries/client.ts';
@@ -19,12 +20,13 @@
   import { SlideshowState, slideshowStore } from '#lib/stores/slideshow.store.ts';
   import { handlePromiseError } from '#lib/utils.ts';
   import { navigate } from '#lib/utils/navigation.ts';
-  import { ActionButton, Button, Icon, IconButton, toastManager } from '@immich/ui';
+  import { ActionButton, Button, Icon, IconButton, modalManager, toastManager } from '@immich/ui';
   import Logo from '#lib/components/shared-components/LumenLogo.svelte';
   import {
     mdiBellBadge,
     mdiBellOutline,
     mdiCameraIris,
+    mdiFolderSyncOutline,
     mdiFullscreen,
     mdiInformationOutline,
     mdiMenu,
@@ -167,6 +169,27 @@
                   title={$t('upload')}
                   aria-label={$t('upload')}
                   icon={mdiTrayArrowUp}
+                  class="lg:hidden"
+                />
+                <Button
+                  leadingIcon={mdiFolderSyncOutline}
+                  onclick={() => handlePromiseError(modalManager.show(FolderSyncModal, {}))}
+                  class="hidden lg:flex"
+                  variant="ghost"
+                  size="medium"
+                  color="secondary"
+                >
+                  {$t('folders')}
+                </Button>
+                <IconButton
+                  color="secondary"
+                  shape="round"
+                  variant="ghost"
+                  size="medium"
+                  onclick={() => handlePromiseError(modalManager.show(FolderSyncModal, {}))}
+                  title={$t('folder_sync_title')}
+                  aria-label={$t('folder_sync_title')}
+                  icon={mdiFolderSyncOutline}
                   class="lg:hidden"
                 />
               {/if}
