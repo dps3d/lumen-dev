@@ -28,15 +28,33 @@
   const namedModels = $derived(models.filter((value) => value.length > 0));
   const hasUnnamedOption = $derived(models.includes(''));
 
+  const findMatchingValue = (values: string[], target: string | undefined) => {
+    if (target === undefined) {
+      return undefined;
+    }
+    const normalized = target.trim().toLowerCase();
+    return values.find((value) => value.trim().toLowerCase() === normalized);
+  };
+
   $effect(() => {
-    if (queries.makes.data && filters.make && !makes.includes(filters.make)) {
-      filters.make = undefined;
+    if (queries.makes.data && filters.make) {
+      const matched = findMatchingValue(makes, filters.make);
+      if (matched === undefined) {
+        filters.make = undefined;
+      } else if (matched !== filters.make) {
+        filters.make = matched;
+      }
     }
   });
 
   $effect(() => {
-    if (queries.models.data && filters.model && !models.includes(filters.model)) {
-      filters.model = undefined;
+    if (queries.models.data && filters.model) {
+      const matched = findMatchingValue(models, filters.model);
+      if (matched === undefined) {
+        filters.model = undefined;
+      } else if (matched !== filters.model) {
+        filters.model = matched;
+      }
     }
   });
 
@@ -49,11 +67,7 @@
   {#if namedModels.length > 0 || hasUnnamedOption}
     <div class="flex flex-wrap gap-2">
       {#each namedModels.slice(0, 12) as model (model)}
-        <SearchButton
-          active={modelFilter === model}
-          leadingIcon={mdiCellphoneLink}
-          onclick={() => toggleModel(model)}
-        >
+        <SearchButton active={modelFilter === model} leadingIcon={mdiCellphoneLink} onclick={() => toggleModel(model)}>
           {model}
         </SearchButton>
       {/each}

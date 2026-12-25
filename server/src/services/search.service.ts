@@ -212,7 +212,7 @@ export class SearchService extends BaseService {
     return suggestions;
   }
 
-  private getSuggestions(userIds: string[], dto: SearchSuggestionRequestDto): Promise<Array<string | null>> {
+  private async getSuggestions(userIds: string[], dto: SearchSuggestionRequestDto): Promise<Array<string | null>> {
     switch (dto.type) {
       case SearchSuggestionType.COUNTRY: {
         return this.searchRepository.getCountries(userIds);
@@ -224,18 +224,51 @@ export class SearchService extends BaseService {
         return this.searchRepository.getCities(userIds, dto);
       }
       case SearchSuggestionType.CAMERA_MAKE: {
-        return this.searchRepository.getCameraMakes(userIds, dto);
+        return this.deduplicateCaseInsensitive(await this.searchRepository.getCameraMakes(userIds, dto));
       }
       case SearchSuggestionType.CAMERA_MODEL: {
-        return this.searchRepository.getCameraModels(userIds, dto);
+        return this.deduplicateCaseInsensitive(await this.searchRepository.getCameraModels(userIds, dto));
       }
       case SearchSuggestionType.CAMERA_LENS_MODEL: {
-        return this.searchRepository.getCameraLensModels(userIds, dto);
+        return this.deduplicateCaseInsensitive(await this.searchRepository.getCameraLensModels(userIds, dto));
       }
       default: {
-        return Promise.resolve([]);
+        return [];
       }
     }
+  }
+
+  private rankCase(value: string): number {
+    const hasLower = /\p{Ll}/u.test(value);
+    const hasUpper = /\p{Lu}/u.test(value);
+    if (hasLower && hasUpper) {
+      return 2;
+    }
+    if (hasUpper) {
+      return 1;
+    }
+    return 0;
+  }
+
+  private deduplicateCaseInsensitive(values: string[]): string[] {
+    const chosen = new Map<string, string>();
+
+    for (const raw of values) {
+      const trimmed = raw.trim();
+      if (!trimmed) {
+        continue;
+      }
+      const key = trimmed.toLowerCase();
+      const existing = chosen.get(key);
+      if (!existing || this.rankCase(trimmed) > this.rankCase(existing)) {
+        chosen.set(key, trimmed);
+      }
+    }
+
+    return chosen
+      .values()
+      .toArray()
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
   }
 
   private async searchMetadataV3(auth: AuthDto, dto: MetadataSearchDto): Promise<SearchResponseDto> {

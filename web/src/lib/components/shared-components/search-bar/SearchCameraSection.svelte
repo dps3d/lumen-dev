@@ -34,21 +34,44 @@
   const models = $derived(asValues(queries.models.data));
   const lensModels = $derived(asValues(queries.lensModels.data));
 
+  const findMatchingValue = (values: string[], target: string | undefined) => {
+    if (target === undefined) {
+      return undefined;
+    }
+    const normalized = target.trim().toLowerCase();
+    return values.find((value) => value.trim().toLowerCase() === normalized);
+  };
+
   $effect(() => {
-    if (queries.makes.data && filters.make && !makes.includes(filters.make)) {
-      filters.make = undefined;
+    if (queries.makes.data && filters.make) {
+      const matched = findMatchingValue(makes, filters.make);
+      if (matched === undefined) {
+        filters.make = undefined;
+      } else if (matched !== filters.make) {
+        filters.make = matched;
+      }
     }
   });
 
   $effect(() => {
-    if (queries.models.data && filters.model && !models.includes(filters.model)) {
-      filters.model = undefined;
+    if (queries.models.data && filters.model) {
+      const matched = findMatchingValue(models, filters.model);
+      if (matched === undefined) {
+        filters.model = undefined;
+      } else if (matched !== filters.model) {
+        filters.model = matched;
+      }
     }
   });
 
   $effect(() => {
-    if (queries.lensModels.data && filters.lensModel && !lensModels.includes(filters.lensModel)) {
-      filters.lensModel = undefined;
+    if (queries.lensModels.data && filters.lensModel) {
+      const matched = findMatchingValue(lensModels, filters.lensModel);
+      if (matched === undefined) {
+        filters.lensModel = undefined;
+      } else if (matched !== filters.lensModel) {
+        filters.lensModel = matched;
+      }
     }
   });
 </script>

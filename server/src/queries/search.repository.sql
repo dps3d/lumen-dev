@@ -35,7 +35,7 @@ from
   inner join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
   "asset"."fileCreatedAt" >= $1
-  and "asset_exif"."lensModel" = $2
+  and lower(btrim("asset_exif"."lensModel")) = lower(btrim($2))
   and "asset"."ownerId" = any ($3::uuid[])
   and "asset"."isFavorite" = $4
   and "asset"."deletedAt" is null
@@ -55,7 +55,7 @@ from
   inner join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
   "asset"."fileCreatedAt" >= $1
-  and "asset_exif"."lensModel" = $2
+  and lower(btrim("asset_exif"."lensModel")) = lower(btrim($2))
   and "asset"."ownerId" = any ($3::uuid[])
   and "asset"."isFavorite" = $4
   and "asset"."deletedAt" is null
@@ -95,7 +95,7 @@ from
   inner join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
   "asset"."fileCreatedAt" >= $1
-  and "asset_exif"."lensModel" = $2
+  and lower(btrim("asset_exif"."lensModel")) = lower(btrim($2))
   and "asset"."ownerId" = any ($3::uuid[])
   and "asset"."isFavorite" = $4
   and "asset"."deletedAt" is null
@@ -181,7 +181,7 @@ from
   inner join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
   "asset"."fileCreatedAt" >= $1
-  and "asset_exif"."lensModel" = $2
+  and lower(btrim("asset_exif"."lensModel")) = lower(btrim($2))
   and "asset"."ownerId" = any ($3::uuid[])
   and "asset"."isFavorite" = $4
   and "asset"."deletedAt" is null
@@ -231,7 +231,7 @@ from
   inner join "smart_search" on "asset"."id" = "smart_search"."assetId"
 where
   "asset"."fileCreatedAt" >= $1
-  and "asset_exif"."lensModel" = $2
+  and lower(btrim("asset_exif"."lensModel")) = lower(btrim($2))
   and "asset"."ownerId" = any ($3::uuid[])
   and "asset"."isFavorite" = $4
   and "asset"."deletedAt" is null

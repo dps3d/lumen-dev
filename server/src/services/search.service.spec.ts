@@ -166,6 +166,19 @@ describe(SearchService.name, () => {
       expect(mocks.search.getCameraMakes).toHaveBeenCalledWith([authStub.user1.user.id], expect.anything());
     });
 
+    it('should deduplicate camera makes and models case-insensitively and prefer mixed case', async () => {
+      mocks.search.getCameraMakes.mockResolvedValue(['APPLE', 'apple', 'Apple', 'samsung', 'SAMSUNG']);
+      mocks.search.getCameraModels.mockResolvedValue(['IPHONE 15 PRO', 'iPhone 15 Pro', 'iphone 15 pro', 'SM-S918B', 'sm-s918b']);
+      mocks.partner.getAll.mockResolvedValue([]);
+
+      await expect(
+        sut.getSearchSuggestions(authStub.user1, { includeNull: false, type: SearchSuggestionType.CAMERA_MAKE }),
+      ).resolves.toEqual(['Apple', 'SAMSUNG']);
+      await expect(
+        sut.getSearchSuggestions(authStub.user1, { includeNull: false, type: SearchSuggestionType.CAMERA_MODEL }),
+      ).resolves.toEqual(['iPhone 15 Pro', 'SM-S918B']);
+    });
+
     it('should return search suggestions for camera make (including null)', async () => {
       mocks.search.getCameraMakes.mockResolvedValue(['Nikon']);
       mocks.partner.getAll.mockResolvedValue([]);

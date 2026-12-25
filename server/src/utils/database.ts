@@ -500,17 +500,29 @@ export function searchAssetBuilderLegacy(kysely: Kysely<DB>, options: AssetSearc
     .$if(options.make !== undefined, (qb) =>
       qb
         .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
-        .where('asset_exif.make', options.make === null ? 'is' : '=', options.make!),
+        .where((eb) =>
+          options.make === null
+            ? eb('asset_exif.make', 'is', null)
+            : sql<SqlBool>`lower(btrim(${eb.ref('asset_exif.make')})) = lower(btrim(${options.make}))`,
+        ),
     )
     .$if(options.model !== undefined, (qb) =>
       qb
         .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
-        .where('asset_exif.model', options.model === null ? 'is' : '=', options.model!),
+        .where((eb) =>
+          options.model === null
+            ? eb('asset_exif.model', 'is', null)
+            : sql<SqlBool>`lower(btrim(${eb.ref('asset_exif.model')})) = lower(btrim(${options.model}))`,
+        ),
     )
     .$if(options.lensModel !== undefined, (qb) =>
       qb
         .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
-        .where('asset_exif.lensModel', options.lensModel === null ? 'is' : '=', options.lensModel!),
+        .where((eb) =>
+          options.lensModel === null
+            ? eb('asset_exif.lensModel', 'is', null)
+            : sql<SqlBool>`lower(btrim(${eb.ref('asset_exif.lensModel')})) = lower(btrim(${options.lensModel}))`,
+        ),
     )
     .$if(options.rating !== undefined, (qb) =>
       qb
@@ -724,6 +736,44 @@ type StringColumn =
   | 'asset.originalFileName'
   | 'asset.originalPath';
 
+function caseInsensitiveStringPredicates(
+  eb: AssetExpressionBuilder,
+  column: 'asset_exif.make' | 'asset_exif.model' | 'asset_exif.lensModel',
+  filter: ComparisonFilter<string> = {},
+) {
+  const ref = sql.ref(column);
+  const predicates: Expression<SqlBool>[] = [];
+  if (filter.eq !== undefined) {
+    predicates.push(
+      filter.eq === null
+        ? eb(column, 'is', null)
+        : sql<SqlBool>`lower(btrim(${ref})) = lower(btrim(${filter.eq}))`,
+    );
+  }
+  if (filter.ne !== undefined) {
+    predicates.push(
+      filter.ne === null
+        ? eb(column, 'is not', null)
+        : sql<SqlBool>`lower(btrim(${ref})) != lower(btrim(${filter.ne}))`,
+    );
+  }
+  if (filter.in !== undefined) {
+    const normalized = filter.in.map((value) => value.trim().toLowerCase());
+    predicates.push(
+      normalized.length === 0
+        ? sql<SqlBool>`false`
+        : sql<SqlBool>`lower(btrim(${ref})) in (${sql.join(normalized)})`,
+    );
+  }
+  if (filter.notIn !== undefined) {
+    const normalized = filter.notIn.map((value) => value.trim().toLowerCase());
+    if (normalized.length > 0) {
+      predicates.push(sql<SqlBool>`lower(btrim(${ref})) not in (${sql.join(normalized)})`);
+    }
+  }
+  return predicates;
+}
+
 function stringPatternPredicates(eb: AssetExpressionBuilder, column: StringColumn, filter: StringPatternFilter = {}) {
   const ref = sql.ref(column);
   const predicates = comparisonPredicates(eb, column, filter);
@@ -788,9 +838,9 @@ function branchPredicates(eb: AssetExpressionBuilder, branch: SearchFilterBranch
     ...comparisonPredicates(eb, 'asset_exif.city', branch.city),
     ...comparisonPredicates(eb, 'asset_exif.state', branch.state),
     ...comparisonPredicates(eb, 'asset_exif.country', branch.country),
-    ...comparisonPredicates(eb, 'asset_exif.make', branch.make),
-    ...comparisonPredicates(eb, 'asset_exif.model', branch.model),
-    ...comparisonPredicates(eb, 'asset_exif.lensModel', branch.lensModel),
+    ...caseInsensitiveStringPredicates(eb, 'asset_exif.make', branch.make),
+    ...caseInsensitiveStringPredicates(eb, 'asset_exif.model', branch.model),
+    ...caseInsensitiveStringPredicates(eb, 'asset_exif.lensModel', branch.lensModel),
     ...stringPatternPredicates(eb, 'asset_exif.description', branch.description),
     ...stringPatternPredicates(eb, 'asset.originalFileName', branch.originalFileName),
     ...stringPatternPredicates(eb, 'asset.originalPath', branch.originalPath),

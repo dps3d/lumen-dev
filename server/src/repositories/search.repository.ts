@@ -512,8 +512,8 @@ export class SearchRepository {
   @GenerateSql({ params: [[DummyValue.UUID], DummyValue.STRING, DummyValue.STRING] })
   async getCameraMakes(userIds: string[], { model, lensModel }: GetCameraMakesOptions): Promise<string[]> {
     const res = await this.getExifField('make', userIds)
-      .$if(!!model, (qb) => qb.where('model', '=', model!))
-      .$if(!!lensModel, (qb) => qb.where('lensModel', '=', lensModel!))
+      .$if(!!model, (qb) => qb.where(sql<boolean>`lower(btrim("model")) = lower(btrim(${model!}))`))
+      .$if(!!lensModel, (qb) => qb.where(sql<boolean>`lower(btrim("lensModel")) = lower(btrim(${lensModel!}))`))
       .execute();
 
     return res.map((row) => row.make!);
@@ -522,8 +522,8 @@ export class SearchRepository {
   @GenerateSql({ params: [[DummyValue.UUID], DummyValue.STRING, DummyValue.STRING] })
   async getCameraModels(userIds: string[], { make, lensModel }: GetCameraModelsOptions): Promise<string[]> {
     const res = await this.getExifField('model', userIds)
-      .$if(!!make, (qb) => qb.where('make', '=', make!))
-      .$if(!!lensModel, (qb) => qb.where('lensModel', '=', lensModel!))
+      .$if(!!make, (qb) => qb.where(sql<boolean>`lower(btrim("make")) = lower(btrim(${make!}))`))
+      .$if(!!lensModel, (qb) => qb.where(sql<boolean>`lower(btrim("lensModel")) = lower(btrim(${lensModel!}))`))
       .execute();
 
     return res.map((row) => row.model!);
@@ -532,8 +532,8 @@ export class SearchRepository {
   @GenerateSql({ params: [[DummyValue.UUID], DummyValue.STRING] })
   async getCameraLensModels(userIds: string[], { make, model }: GetCameraLensModelsOptions): Promise<string[]> {
     const res = await this.getExifField('lensModel', userIds)
-      .$if(!!make, (qb) => qb.where('make', '=', make!))
-      .$if(!!model, (qb) => qb.where('model', '=', model!))
+      .$if(!!make, (qb) => qb.where(sql<boolean>`lower(btrim("make")) = lower(btrim(${make!}))`))
+      .$if(!!model, (qb) => qb.where(sql<boolean>`lower(btrim("model")) = lower(btrim(${model!}))`))
       .execute();
 
     return res.map((row) => row.lensModel!);
