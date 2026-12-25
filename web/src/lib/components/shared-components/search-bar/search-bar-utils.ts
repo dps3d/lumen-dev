@@ -124,6 +124,22 @@ export const getSearchTypePlaceholder = (type: string) => {
 export const getSearchPlacesTitle = (city?: string, state?: string, country?: string) =>
   [city, state, country].filter(Boolean).join(', ') || undefined;
 
+export const getSearchDeviceTitle = (make?: string, model?: string) => {
+  const $t = get(t);
+  if (model === '' || (model === undefined && make === '')) {
+    return $t('lumen_without_device');
+  }
+  if (make && model) {
+    const modelLower = model.toLowerCase();
+    const makeLower = make.toLowerCase();
+    if (modelLower.startsWith(makeLower) || (makeLower === 'apple' && /^(?:iphone|ipad|ipod)\b/i.test(model))) {
+      return model;
+    }
+    return `${make} ${model}`;
+  }
+  return model || make || undefined;
+};
+
 export const getSearchMediaTitle = (mediaType: MediaType) => {
   const $t = get(t);
   switch (mediaType) {

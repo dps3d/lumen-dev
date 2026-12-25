@@ -2438,11 +2438,13 @@
   "your_wifi_name": "Your Wi-Fi name",
   "zoom_image": "Zoom Image",
   "lumen_all_media": "All media",
+  "lumen_devices": "Devices",
   "lumen_hide_inspector": "Hide photo inspector",
   "lumen_inspector": "Inspector",
   "lumen_inspector_empty": "Hover or select a photo in the timeline to inspect EXIF, location, and details without opening fullscreen.",
   "lumen_mode_animation": "Mode switch animation (Studio / Cinema)",
   "lumen_mode_animation_description": "Smooth luminous transition when switching between Studio and Cinema modes (Alt+M)",
+  "lumen_no_devices_found": "No devices found in metadata",
   "lumen_no_slideshow_assets": "No photos on this page for a slideshow",
   "lumen_no_videos": "No videos yet — upload your first video",
   "lumen_original_file": "Original",
@@ -2456,5 +2458,6 @@
   "lumen_trash_confirm_prompt": "Move this item to Trash? You can restore it from Trash later.",
   "lumen_trash_confirm_title": "Move to Trash?",
   "lumen_unnamed_person": "Unnamed",
-  "lumen_unpin_inspector": "Unpin photo"
+  "lumen_unpin_inspector": "Unpin photo",
+  "lumen_without_device": "No device info"
 }

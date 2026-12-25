@@ -2407,11 +2407,13 @@
   "your_wifi_name": "Назва вашої Wi-Fi мережі",
   "zoom_image": "Збільшити зображення",
   "lumen_all_media": "Усі медіа",
+  "lumen_devices": "Пристрої",
   "lumen_hide_inspector": "Сховати інспектор фото",
   "lumen_inspector": "Інспектор",
   "lumen_inspector_empty": "Наведи курсор або вибери фото в стрічці, щоб переглянути EXIF, локацію та деталі без відкриття на весь екран.",
   "lumen_mode_animation": "Анімація перемикання режимів (Studio / Cinema)",
   "lumen_mode_animation_description": "Світловий перехід при перемиканні між режимами Studio та Cinema (Alt+M)",
+  "lumen_no_devices_found": "Пристроїв у метаданих не знайдено",
   "lumen_no_slideshow_assets": "На цій сторінці немає фото для слайдшоу",
   "lumen_no_videos": "Відео ще немає — завантаж перше відео",
   "lumen_original_file": "Оригінал",
@@ -2425,5 +2427,6 @@
   "lumen_trash_confirm_prompt": "Перемістити цей елемент у кошик? Пізніше його можна буде відновити.",
   "lumen_trash_confirm_title": "Перемістити в кошик?",
   "lumen_unnamed_person": "Без імені",
-  "lumen_unpin_inspector": "Відкріпити фото"
+  "lumen_unpin_inspector": "Відкріпити фото",
+  "lumen_without_device": "Без пристрою"
 }

@@ -8,6 +8,7 @@
   import {
     mdiAccount,
     mdiCalendarBlank,
+    mdiCellphoneLink,
     mdiChevronDown,
     mdiChevronUp,
     mdiImage,
@@ -22,6 +23,7 @@
   import SearchButton from './SearchButton.svelte';
   import SearchCameraSection from './SearchCameraSection.svelte';
   import SearchDateSection from './SearchDateSection.svelte';
+  import SearchDeviceSection from './SearchDeviceSection.svelte';
   import SearchDisplaySection from './SearchDisplaySection.svelte';
   import SearchHistorySection from './SearchHistorySection.svelte';
   import SearchLocationSection from './SearchLocationSection.svelte';
@@ -34,6 +36,7 @@
     getPeople,
     getSearchDatePreset,
     getSearchDateTitle,
+    getSearchDeviceTitle,
     getSearchMediaTitle,
     getSearchPeopleTitle,
     getSearchPlacesTitle,
@@ -87,6 +90,9 @@
     ),
   );
   let tagsTitle = $state<string>();
+  let deviceTitle = $derived(
+    getSearchDeviceTitle(searchManager.filter.camera.make, searchManager.filter.camera.model),
+  );
   let mediaTitle = $derived(getSearchMediaTitle(searchManager.filter.mediaType));
 
   let filters = [
@@ -124,6 +130,12 @@
           },
         ]
       : []),
+    {
+      name: 'device',
+      icon: mdiCellphoneLink,
+      title: $t('lumen_devices'),
+      activeTitle: () => deviceTitle,
+    },
     {
       name: 'media',
       icon: mdiImage,
@@ -227,6 +239,8 @@
             <SearchLocationSection />
           {:else if activeFilter === 'tags'}
             <SearchTagsSection bind:title={tagsTitle} />
+          {:else if activeFilter === 'device'}
+            <SearchDeviceSection />
           {:else if activeFilter === 'media'}
             <SearchMediaSection />
           {/if}
