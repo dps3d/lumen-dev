@@ -394,6 +394,7 @@ export enum SystemMetadataKey {
   VersionCheckState = 'version-check-state',
   License = 'license',
   IntegrityChecksumCheckpoint = 'integrity-checksum-checkpoint',
+  LumenAutoAlbums = 'lumen-auto-albums',
 }
 
 export enum UserMetadataKey {

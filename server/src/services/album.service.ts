@@ -16,14 +16,14 @@ import {
 import { BulkIdErrorReason, BulkIdResponseDto, BulkIdsDto } from 'src/dtos/asset-ids.response.dto.js';
 import { AuthDto, isMetadataHidden } from 'src/dtos/auth.dto.js';
 import { MapMarkerResponseDto } from 'src/dtos/map.dto.js';
-import { AlbumUserRole, AssetVisibility, ImmichWorker, Permission } from 'src/enum.js';
+import { AlbumUserRole, AssetVisibility, ImmichWorker, Permission, SystemMetadataKey } from 'src/enum.js';
 import { AlbumAssetCount } from 'src/repositories/album.repository.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
 import { addAssets, removeAssets } from 'src/utils/asset.util.js';
 import { asDateTimeString } from 'src/utils/date.js';
-import { LUMEN_PC_ALBUM_NAME, classifyLumenAsset } from 'src/utils/lumen-categorizer.js';
+import { LumenAutoAlbumTarget, classifyLumenAsset } from 'src/utils/lumen-categorizer.js';
 import { findOrFail } from 'src/utils/misc.js';
 import { getPreferences } from 'src/utils/preferences.js';
 
@@ -392,6 +392,25 @@ export class AlbumService extends BaseService {
   }
 
   private autoAlbumLocks = new Map<string, Promise<MapAlbumDto>>();
+  private autoAlbumMapWriteLock: Promise<void> = Promise.resolve();
+
+  private async getMappedAutoAlbumId(ownerId: string, key: string): Promise<string | undefined> {
+    const map = await this.systemMetadataRepository.get(SystemMetadataKey.LumenAutoAlbums);
+    return map?.[ownerId]?.[key];
+  }
+
+  private async saveMappedAutoAlbumId(ownerId: string, key: string, albumId: string): Promise<void> {
+    const next = this.autoAlbumMapWriteLock.then(async () => {
+      const current = (await this.systemMetadataRepository.get(SystemMetadataKey.LumenAutoAlbums)) ?? {};
+      const userMap = { ...current[ownerId], [key]: albumId };
+      await this.systemMetadataRepository.set(SystemMetadataKey.LumenAutoAlbums, {
+        ...current,
+        [ownerId]: userMap,
+      });
+    });
+    this.autoAlbumMapWriteLock = next.catch(() => {});
+    await next;
+  }
 
   @OnEvent({ name: 'AppBootstrap', workers: [ImmichWorker.Microservices] })
   onBootstrapAutoAlbums() {
@@ -431,8 +450,12 @@ export class AlbumService extends BaseService {
     }
   }
 
-  private async ensureOwnedAutoAlbum(ownerId: string, albumName: string, initialAssetId: string): Promise<MapAlbumDto> {
-    const lockKey = `${ownerId}:${albumName.trim().toLowerCase()}`;
+  private async ensureOwnedAutoAlbum(
+    ownerId: string,
+    target: LumenAutoAlbumTarget,
+    initialAssetId: string,
+  ): Promise<MapAlbumDto> {
+    const lockKey = `${ownerId}:${target.key}`;
     const pending = this.autoAlbumLocks.get(lockKey);
     if (pending) {
       return pending;
@@ -440,16 +463,25 @@ export class AlbumService extends BaseService {
 
     const task = (async () => {
       const ownedAlbums = await this.albumRepository.getAll(ownerId, { isOwned: true });
-      const normalizedTarget = albumName.trim().toLowerCase();
+      const mappedAlbumId = await this.getMappedAutoAlbumId(ownerId, target.key);
+      if (mappedAlbumId) {
+        const byId = ownedAlbums.find((album) => album.id === mappedAlbumId);
+        if (byId) {
+          return byId;
+        }
+      }
+
+      const normalizedTarget = target.defaultName.trim().toLowerCase();
       const existing = ownedAlbums.find((album) => album.albumName.trim().toLowerCase() === normalizedTarget);
       if (existing) {
+        await this.saveMappedAutoAlbumId(ownerId, target.key, existing.id);
         return existing;
       }
 
       const userMetadata = await this.userRepository.getMetadata(ownerId);
-      return this.albumRepository.create(
+      const created = await this.albumRepository.create(
         {
-          albumName: albumName.trim(),
+          albumName: target.defaultName.trim(),
           albumThumbnailAssetId: initialAssetId,
           order: getPreferences(userMetadata).albums.defaultAssetOrder,
         },
@@ -457,6 +489,8 @@ export class AlbumService extends BaseService {
         [{ userId: ownerId, role: AlbumUserRole.Owner }],
         ownerId,
       );
+      await this.saveMappedAutoAlbumId(ownerId, target.key, created.id);
+      return created;
     })();
 
     this.autoAlbumLocks.set(lockKey, task);
@@ -478,6 +512,7 @@ export class AlbumService extends BaseService {
       type: asset.type,
       make: asset.exifInfo?.make,
       model: asset.exifInfo?.model,
+      locale: process.env.LUMEN_DEFAULT_LOCALE || process.env.LC_ALL || process.env.LANG,
     });
 
     if (classification.albums.length === 0) {
@@ -485,10 +520,10 @@ export class AlbumService extends BaseService {
     }
 
     const changedAlbumIds: string[] = [];
-    let addedToPcAlbum = false;
+    let addedToHiddenCategory = false;
 
-    for (const albumName of classification.albums) {
-      const album = await this.ensureOwnedAutoAlbum(asset.ownerId, albumName, asset.id);
+    for (const target of classification.albums) {
+      const album = await this.ensureOwnedAutoAlbum(asset.ownerId, target, asset.id);
       const existingIds = await this.albumRepository.getAssetIds(album.id, [asset.id]);
       if (!existingIds.has(asset.id)) {
         await this.albumRepository.addAssetIds(album.id, [asset.id]);
@@ -502,14 +537,14 @@ export class AlbumService extends BaseService {
           asset.ownerId,
         );
         changedAlbumIds.push(album.id);
-        if (albumName.toLowerCase() === LUMEN_PC_ALBUM_NAME.toLowerCase()) {
-          addedToPcAlbum = true;
+        if (target.isHiddenCategory) {
+          addedToHiddenCategory = true;
         }
       }
     }
 
     let visibilityChanged = false;
-    if (classification.hideFromTimeline && addedToPcAlbum && asset.visibility === AssetVisibility.Timeline) {
+    if (classification.hideFromTimeline && addedToHiddenCategory && asset.visibility === AssetVisibility.Timeline) {
       await this.assetRepository.updateAll([asset.id], { visibility: AssetVisibility.Archive });
       visibilityChanged = true;
       if (notifyRealtime) {
