@@ -191,6 +191,11 @@ export const getAssetHlsSessionUrl = (id: string, sessionId: string) => {
   return createUrl(`/assets/${id}/video/stream/${sessionId}`, authManager.params);
 };
 
+export const getAssetAudioTrackUrl = (options: { id: string; trackIndex: number; cacheKey?: string | null }) => {
+  const { id, trackIndex, cacheKey: c } = options;
+  return createUrl(`/assets/${id}/video/audio-tracks/${trackIndex}`, { ...authManager.params, c });
+};
+
 export const getProfileImageUrl = (user: UserResponseDto) =>
   createUrl(getUserProfileImagePath(user.id), { updatedAt: user.profileChangedAt });
 

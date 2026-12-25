@@ -439,6 +439,8 @@ export const createHandlers = (data: MockData): Handlers => {
     searchPluginTemplates: () => ({ json: [] }),
 
     playAssetVideo: () => ({ body: minimalMp4, contentType: 'video/mp4' }),
+    getAssetVideoAudioTracks: () => ({ json: [] }),
+    streamAssetVideoAudioTrack: () => ({ body: minimalMp4, contentType: 'audio/mp4' }),
     viewAsset: ({ params }) => media(params.id),
     downloadAsset: ({ params }) => media(params.id),
   };

@@ -133,6 +133,14 @@ export class StorageCore {
     return StorageCore.getNestedPath(StorageFolder.EncodedVideo, asset.ownerId, `${asset.id}.mp4`);
   }
 
+  static getAudioTrackFolder(asset: ThumbnailPathEntity) {
+    return StorageCore.getNestedPath(StorageFolder.EncodedVideo, asset.ownerId, `${asset.id}-audio`);
+  }
+
+  static getAudioTrackPath(asset: ThumbnailPathEntity, streamIndex: number) {
+    return join(StorageCore.getAudioTrackFolder(asset), `stream-${streamIndex}.m4a`);
+  }
+
   static getHlsSessionFolder({ ownerId, sessionId }: HlsSessionFolder) {
     return StorageCore.getNestedPath(StorageFolder.EncodedVideo, ownerId, sessionId);
   }

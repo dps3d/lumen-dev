@@ -229,6 +229,12 @@ export class MediaRepository {
           profile:
             stream.codec_name === 'aac' ? this.parseEnum(AacProfile, stream.profile as string | undefined) : null,
           bitrate: this.parseInt(stream.bit_rate),
+          channels: this.parseOptionalInt(stream.channels),
+          channelLayout: typeof stream.channel_layout === 'string' ? stream.channel_layout : null,
+          sampleRate: this.parseOptionalInt(stream.sample_rate),
+          language: typeof stream.tags?.language === 'string' ? stream.tags.language : null,
+          title: this.extractAudioStreamTitle(stream.tags),
+          isDefault: stream.disposition?.default === 1,
         })),
     };
   }
@@ -374,6 +380,32 @@ export class MediaRepository {
     return Buffer.concat(chunks);
   }
 
+  extractAudioTrack(input: string, output: string, stream: { index: number; channels?: number | null }): Promise<void> {
+    const outputOptions = [
+      '-vn',
+      '-sn',
+      '-dn',
+      '-map',
+      `0:${stream.index}`,
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      ...(stream.channels && stream.channels > 2 ? ['-ac', '2'] : []),
+      '-af',
+      'aresample=async=1:first_pts=0',
+      '-movflags',
+      '+faststart',
+    ];
+
+    return this.transcode(input, output, {
+      inputOptions: [],
+      outputOptions,
+      twoPass: false,
+      progress: { frameCount: 0, percentInterval: 10 },
+    });
+  }
+
   getImageMetadata(input: string | Buffer): Promise<ImageDimensions> {
     return imageDimensions(input);
   }
@@ -477,6 +509,26 @@ export class MediaRepository {
         return null;
       }
     }
+  }
+
+  private extractAudioStreamTitle(tags?: Record<string, string | number>): string | null {
+    const rawTitle = tags?.title;
+    if (typeof rawTitle === 'string' && rawTitle.trim()) {
+      return rawTitle.trim();
+    }
+
+    const rawHandlerName = tags?.handler_name;
+    if (
+      typeof rawHandlerName === 'string' &&
+      rawHandlerName.trim() &&
+      !/^(soundhandler|core media audio|gpac iso audio handler|audiohandler|videohandler|iso media file.*)$/i.test(
+        rawHandlerName.trim(),
+      )
+    ) {
+      return rawHandlerName.trim();
+    }
+
+    return null;
   }
 
   private compareStreams(a: FfprobeStream, b: FfprobeStream): number {

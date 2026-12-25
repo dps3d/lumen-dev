@@ -72,3 +72,8 @@ export class AssetMediaCreateDto extends createZodDto(AssetMediaCreateSchema) {}
 export class AssetBulkUploadCheckDto extends createZodDto({
   assets: z.array(AssetBulkUploadCheckItemSchema).describe('Assets to check'),
 }) {}
+
+export class AssetAudioTrackParamDto extends createZodDto({
+  id: z.uuidv4(),
+  trackIndex: z.coerce.number().int().min(0).max(31),
+}) {}

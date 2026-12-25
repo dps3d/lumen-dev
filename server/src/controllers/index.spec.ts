@@ -51,6 +51,8 @@ const SHARED_LINK_ROUTES = new Set([
   'GET assets/:id',
   'GET assets/:id/original',
   'GET assets/:id/thumbnail',
+  'GET assets/:id/video/audio-tracks',
+  'GET assets/:id/video/audio-tracks/:trackIndex',
   'GET assets/:id/video/playback',
   'GET assets/:id/video/stream/:sessionId/:variantIndex/:filename',
   'GET assets/:id/video/stream/:sessionId/:variantIndex/playlist.m3u8',

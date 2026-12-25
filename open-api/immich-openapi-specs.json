@@ -5294,6 +5294,166 @@
         "x-immich-state": "Stable"
       }
     },
+    "/assets/{id}/video/audio-tracks": {
+      "get": {
+        "description": "Lists all audio tracks available in the video asset.",
+        "operationId": "getAssetVideoAudioTracks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "slug",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AssetAudioTrackResponseDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get video audio tracks",
+        "tags": [
+          "Assets"
+        ],
+        "x-immich-history": [
+          {
+            "state": "Added",
+            "version": "v3"
+          },
+          {
+            "state": "Stable",
+            "version": "v3"
+          }
+        ],
+        "x-immich-permission": "asset.view",
+        "x-immich-state": "Stable"
+      }
+    },
+    "/assets/{id}/video/audio-tracks/{trackIndex}": {
+      "get": {
+        "description": "Streams a single extracted audio track for the specified video asset. Supports byte range requests.",
+        "operationId": "streamAssetVideoAudioTrack",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "slug",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "trackIndex",
+            "required": true,
+            "schema": {
+              "maximum": 31,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Stream video audio track",
+        "tags": [
+          "Assets"
+        ],
+        "x-immich-history": [
+          {
+            "state": "Added",
+            "version": "v3"
+          },
+          {
+            "state": "Stable",
+            "version": "v3"
+          }
+        ],
+        "x-immich-permission": "asset.view",
+        "x-immich-state": "Stable"
+      }
+    },
     "/assets/{id}/video/playback": {
       "get": {
         "description": "Streams the video file for the specified asset. This endpoint also supports byte range requests.",
@@ -20837,6 +20997,74 @@
             "type": "array"
           }
         },
+        "type": "object"
+      },
+      "AssetAudioTrackResponseDto": {
+        "properties": {
+          "channelLayout": {
+            "description": "Audio channel layout",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channels": {
+            "description": "Number of audio channels",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "codec": {
+            "description": "Audio codec name",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isDefault": {
+            "description": "Whether this track is the primary audio stream in default video playback",
+            "type": "boolean"
+          },
+          "language": {
+            "description": "Language code if present",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "streamIndex": {
+            "description": "Container stream index",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "description": "Track title if present",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trackIndex": {
+            "description": "Zero-based audio track index ordered by container stream index",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channelLayout",
+          "channels",
+          "codec",
+          "isDefault",
+          "language",
+          "streamIndex",
+          "title",
+          "trackIndex"
+        ],
         "type": "object"
       },
       "AssetBulkDeleteDto": {

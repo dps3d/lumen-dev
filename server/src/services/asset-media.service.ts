@@ -2,7 +2,9 @@ import { BadRequestException, Injectable, InternalServerErrorException, NotFound
 import sanitize from 'sanitize-filename';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { Asset, AuthSharedLink } from 'src/database.js';
+import { OnEvent } from 'src/decorators.js';
 import {
+  AssetAudioTrackResponseDto,
   AssetBulkUploadCheckResponseDto,
   AssetMediaResponseDto,
   AssetMediaStatus,
@@ -20,6 +22,7 @@ import { AssetDownloadOriginalDto } from 'src/dtos/asset.dto.js';
 import { AuthDto, isEditedOnly, isMetadataHidden } from 'src/dtos/auth.dto.js';
 import {
   AssetFileType,
+  AssetType,
   AssetVisibility,
   CacheControl,
   ChecksumAlgorithm,
@@ -28,6 +31,7 @@ import {
   StorageFolder,
 } from 'src/enum.js';
 import { AuthRequest } from 'src/middleware/auth.guard.js';
+import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { UploadFile, UploadRequest } from 'src/types.js';
 import { requireUploadAccess } from 'src/utils/access.js';
@@ -48,6 +52,16 @@ export interface AssetMediaRedirectResponse {
 
 @Injectable()
 export class AssetMediaService extends BaseService {
+  private pendingAudioExtractions = new Map<string, Promise<void>>();
+
+  @OnEvent({ name: 'AssetDelete' })
+  async onAssetDelete({ assetId, userId }: ArgOf<'AssetDelete'>): Promise<void> {
+    await this.storageRepository.unlinkDir(StorageCore.getAudioTrackFolder({ id: assetId, ownerId: userId }), {
+      recursive: true,
+      force: true,
+    });
+  }
+
   async getUploadAssetIdByChecksum(auth: AuthDto, checksum?: string): Promise<AssetMediaResponseDto | undefined> {
     if (!checksum) {
       return;
@@ -313,6 +327,75 @@ export class AssetMediaService extends BaseService {
     return new ImmichFileResponse({
       path: filepath,
       contentType: mimeTypes.lookup(filepath),
+      cacheControl: CacheControl.PrivateWithCache,
+    });
+  }
+
+  async getVideoAudioTracks(auth: AuthDto, id: string): Promise<AssetAudioTrackResponseDto[]> {
+    await this.requireAccess({ auth, permission: Permission.AssetView, ids: [id] });
+
+    const asset = await this.assetRepository.getById(id);
+    if (!asset || asset.type !== AssetType.Video) {
+      throw new NotFoundException('Asset not found or asset is not a video');
+    }
+
+    const { audioStreams } = await this.mediaRepository.probe(asset.originalPath);
+    const primaryStreamIndex = audioStreams[0]?.index;
+    const sortedStreams = [...audioStreams].sort((a, b) => a.index - b.index);
+
+    return sortedStreams.map((stream, trackIndex) => ({
+      trackIndex,
+      streamIndex: stream.index,
+      codec: stream.codecName,
+      channels: stream.channels ?? null,
+      channelLayout: stream.channelLayout ?? null,
+      language: stream.language ?? null,
+      title: stream.title ?? null,
+      isDefault: stream.index === primaryStreamIndex,
+    }));
+  }
+
+  async streamVideoAudioTrack(auth: AuthDto, id: string, trackIndex: number): Promise<ImmichFileResponse> {
+    await this.requireAccess({ auth, permission: Permission.AssetView, ids: [id] });
+
+    const asset = await this.assetRepository.getById(id);
+    if (!asset || asset.type !== AssetType.Video) {
+      throw new NotFoundException('Asset not found or asset is not a video');
+    }
+
+    const { audioStreams } = await this.mediaRepository.probe(asset.originalPath);
+    const sortedStreams = [...audioStreams].sort((a, b) => a.index - b.index);
+    const targetStream = sortedStreams[trackIndex];
+    if (!targetStream) {
+      throw new NotFoundException('Audio track not found');
+    }
+
+    const cachedPath = StorageCore.getAudioTrackPath(asset, targetStream.index);
+    if (!(await this.storageRepository.checkFileExists(cachedPath))) {
+      let extraction = this.pendingAudioExtractions.get(cachedPath);
+      if (!extraction) {
+        extraction = (async () => {
+          this.storageCore.ensureFolders(cachedPath);
+          const tempPath = `${cachedPath}.${this.cryptoRepository.randomUUID()}.tmp.m4a`;
+          try {
+            await this.mediaRepository.extractAudioTrack(asset.originalPath, tempPath, targetStream);
+            await this.storageRepository.rename(tempPath, cachedPath);
+          } catch (error) {
+            await this.storageRepository.unlink(tempPath);
+            throw error;
+          }
+        })().finally(() => {
+          this.pendingAudioExtractions.delete(cachedPath);
+        });
+        this.pendingAudioExtractions.set(cachedPath, extraction);
+      }
+
+      await extraction;
+    }
+
+    return new ImmichFileResponse({
+      path: cachedPath,
+      contentType: 'audio/mp4',
       cacheControl: CacheControl.PrivateWithCache,
     });
   }

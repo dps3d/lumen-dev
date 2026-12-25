@@ -18,11 +18,13 @@ import { ApiBody, ApiConsumes, ApiHeader, ApiResponse, ApiTags } from '@nestjs/s
 import { type NextFunction, type Request, type Response } from 'express';
 import { CrossOriginResource, Endpoint, HistoryBuilder } from 'src/decorators.js';
 import {
+  AssetAudioTrackResponseDto,
   AssetBulkUploadCheckResponseDto,
   AssetMediaResponseDto,
   AssetMediaStatus,
 } from 'src/dtos/asset-media-response.dto.js';
 import {
+  AssetAudioTrackParamDto,
   AssetBulkUploadCheckDto,
   AssetMediaCreateDto,
   AssetMediaOptionsDto,
@@ -168,6 +170,38 @@ export class AssetMediaController {
     @Next() next: NextFunction,
   ) {
     await sendFile(res, next, () => this.service.playbackVideo(auth, id), this.logger);
+  }
+
+  @Get(':id/video/audio-tracks')
+  @Authenticated({ permission: Permission.AssetView, sharedLink: true })
+  @Endpoint({
+    summary: 'Get video audio tracks',
+    description: 'Lists all audio tracks available in the video asset.',
+    history: new HistoryBuilder().added('v3').stable('v3'),
+  })
+  getAssetVideoAudioTracks(
+    @Auth() auth: AuthDto,
+    @Param() { id }: UUIDParamDto,
+  ): Promise<AssetAudioTrackResponseDto[]> {
+    return this.service.getVideoAudioTracks(auth, id);
+  }
+
+  @Get(':id/video/audio-tracks/:trackIndex')
+  @FileResponse()
+  @Authenticated({ permission: Permission.AssetView, sharedLink: true })
+  @CrossOriginResource()
+  @Endpoint({
+    summary: 'Stream video audio track',
+    description: 'Streams a single extracted audio track for the specified video asset. Supports byte range requests.',
+    history: new HistoryBuilder().added('v3').stable('v3'),
+  })
+  async streamAssetVideoAudioTrack(
+    @Auth() auth: AuthDto,
+    @Param() { id, trackIndex }: AssetAudioTrackParamDto,
+    @Res() res: Response,
+    @Next() next: NextFunction,
+  ) {
+    await sendFile(res, next, () => this.service.streamVideoAudioTrack(auth, id, trackIndex), this.logger);
   }
 
   @Post('bulk-upload-check')

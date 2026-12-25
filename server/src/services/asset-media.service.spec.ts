@@ -884,6 +884,184 @@ describe(AssetMediaService.name, () => {
     });
   });
 
+  describe('getVideoAudioTracks', () => {
+    it('should return audio tracks sorted by container stream index and mark the primary stream', async () => {
+      const asset = AssetFactory.create({ type: AssetType.Video, originalPath: '/original/gameplay.mp4' });
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValue(asset);
+      mocks.media.probe.mockResolvedValue({
+        format: { duration: 10, bitrate: 5000, isFragmented: false },
+        videoStreams: [],
+        audioStreams: [
+          {
+            index: 2,
+            codecName: 'aac',
+            profile: null,
+            bitrate: 192_000,
+            channels: 1,
+            channelLayout: 'mono',
+            sampleRate: 48_000,
+            language: 'ukr',
+            title: 'Microphone',
+            isDefault: true,
+          },
+          {
+            index: 1,
+            codecName: 'aac',
+            profile: null,
+            bitrate: 160_000,
+            channels: 2,
+            channelLayout: 'stereo',
+            sampleRate: 48_000,
+            language: 'eng',
+            title: 'System',
+            isDefault: false,
+          },
+        ],
+      });
+
+      await expect(sut.getVideoAudioTracks(authStub.admin, asset.id)).resolves.toEqual([
+        {
+          trackIndex: 0,
+          streamIndex: 1,
+          codec: 'aac',
+          channels: 2,
+          channelLayout: 'stereo',
+          language: 'eng',
+          title: 'System',
+          isDefault: false,
+        },
+        {
+          trackIndex: 1,
+          streamIndex: 2,
+          codec: 'aac',
+          channels: 1,
+          channelLayout: 'mono',
+          language: 'ukr',
+          title: 'Microphone',
+          isDefault: true,
+        },
+      ]);
+    });
+
+    it('should throw NotFoundException when asset is missing or not a video', async () => {
+      const asset = AssetFactory.create({ type: AssetType.Image });
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValue(asset);
+
+      await expect(sut.getVideoAudioTracks(authStub.admin, asset.id)).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('streamVideoAudioTrack', () => {
+    it('should return cached audio track without re-extracting', async () => {
+      const asset = AssetFactory.create({ type: AssetType.Video, originalPath: '/original/gameplay.mp4' });
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValue(asset);
+      mocks.media.probe.mockResolvedValue({
+        format: { duration: 10, bitrate: 5000, isFragmented: false },
+        videoStreams: [],
+        audioStreams: [{ index: 1, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 }],
+      });
+      mocks.storage.checkFileExists.mockResolvedValue(true);
+
+      const response = await sut.streamVideoAudioTrack(authStub.admin, asset.id, 0);
+
+      expect(response.contentType).toBe('audio/mp4');
+      expect(response.cacheControl).toBe(CacheControl.PrivateWithCache);
+      expect(response.path).toContain(`${asset.id}-audio/stream-1.m4a`);
+      expect(mocks.media.extractAudioTrack).not.toHaveBeenCalled();
+    });
+
+    it('should extract and atomically rename audio track when not cached', async () => {
+      const asset = AssetFactory.create({ type: AssetType.Video, originalPath: '/original/gameplay.mp4' });
+      const stream = { index: 2, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 };
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValue(asset);
+      mocks.media.probe.mockResolvedValue({
+        format: { duration: 10, bitrate: 5000, isFragmented: false },
+        videoStreams: [],
+        audioStreams: [
+          { index: 1, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 },
+          stream,
+        ],
+      });
+      mocks.storage.checkFileExists.mockResolvedValue(false);
+      mocks.crypto.randomUUID.mockReturnValue('temp-uuid');
+      mocks.media.extractAudioTrack.mockResolvedValue();
+      mocks.storage.rename.mockResolvedValue();
+
+      const response = await sut.streamVideoAudioTrack(authStub.admin, asset.id, 1);
+
+      expect(mocks.storage.mkdirSync).toHaveBeenCalled();
+      expect(mocks.media.extractAudioTrack).toHaveBeenCalledWith(
+        asset.originalPath,
+        expect.stringContaining('stream-2.m4a.temp-uuid.tmp.m4a'),
+        stream,
+      );
+      expect(mocks.storage.rename).toHaveBeenCalledWith(
+        expect.stringContaining('stream-2.m4a.temp-uuid.tmp.m4a'),
+        expect.stringContaining(`${asset.id}-audio/stream-2.m4a`),
+      );
+      expect(response.path).toContain(`${asset.id}-audio/stream-2.m4a`);
+    });
+
+    it('should remove temp file when extraction fails', async () => {
+      const asset = AssetFactory.create({ type: AssetType.Video, originalPath: '/original/gameplay.mp4' });
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValue(asset);
+      mocks.media.probe.mockResolvedValue({
+        format: { duration: 10, bitrate: 5000, isFragmented: false },
+        videoStreams: [],
+        audioStreams: [{ index: 1, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 }],
+      });
+      mocks.storage.checkFileExists.mockResolvedValue(false);
+      mocks.crypto.randomUUID.mockReturnValue('temp-uuid');
+      mocks.media.extractAudioTrack.mockRejectedValue(new Error('ffmpeg failed'));
+      mocks.storage.unlink.mockResolvedValue();
+
+      await expect(sut.streamVideoAudioTrack(authStub.admin, asset.id, 0)).rejects.toThrow('ffmpeg failed');
+      expect(mocks.storage.unlink).toHaveBeenCalledWith(expect.stringContaining('stream-1.m4a.temp-uuid.tmp.m4a'));
+      expect(mocks.storage.rename).not.toHaveBeenCalled();
+    });
+
+    it('should throw NotFoundException when track index is out of range', async () => {
+      const asset = AssetFactory.create({ type: AssetType.Video, originalPath: '/original/gameplay.mp4' });
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValue(asset);
+      mocks.media.probe.mockResolvedValue({
+        format: { duration: 10, bitrate: 5000, isFragmented: false },
+        videoStreams: [],
+        audioStreams: [{ index: 1, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 }],
+      });
+
+      await expect(sut.streamVideoAudioTrack(authStub.admin, asset.id, 3)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('should throw NotFoundException when asset is not a video', async () => {
+      const asset = AssetFactory.create({ type: AssetType.Image });
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValue(asset);
+
+      await expect(sut.streamVideoAudioTrack(authStub.admin, asset.id, 0)).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('onAssetDelete', () => {
+    it('should delete the cached audio track directory', async () => {
+      const assetId = '00000000-0000-4000-a000-000000000001';
+      const userId = '00000000-0000-4000-a000-000000000002';
+      mocks.storage.unlinkDir.mockResolvedValue();
+
+      await sut.onAssetDelete({ assetId, userId });
+
+      expect(mocks.storage.unlinkDir).toHaveBeenCalledWith(expect.stringContaining(`${assetId}-audio`), {
+        recursive: true,
+        force: true,
+      });
+    });
+  });
+
   describe('bulkUploadCheck', () => {
     it('should accept hex and base64 checksums', async () => {
       const file1 = Buffer.from('d2947b871a706081be194569951b7db246907957', 'hex');

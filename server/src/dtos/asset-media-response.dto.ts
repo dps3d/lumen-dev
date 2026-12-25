@@ -43,3 +43,14 @@ export class AssetMediaResponseDto extends createZodDto({
 export class AssetBulkUploadCheckResponseDto extends createZodDto({
   results: z.array(AssetBulkUploadCheckResultSchema).describe('Upload check results'),
 }) {}
+
+export class AssetAudioTrackResponseDto extends createZodDto({
+  trackIndex: z.number().int().min(0).describe('Zero-based audio track index ordered by container stream index'),
+  streamIndex: z.number().int().min(0).describe('Container stream index'),
+  codec: z.string().nullable().describe('Audio codec name'),
+  channels: z.number().int().nullable().describe('Number of audio channels'),
+  channelLayout: z.string().nullable().describe('Audio channel layout'),
+  language: z.string().nullable().describe('Language code if present'),
+  title: z.string().nullable().describe('Track title if present'),
+  isDefault: z.boolean().describe('Whether this track is the primary audio stream in default video playback'),
+}) {}

@@ -80,6 +80,12 @@ export interface AudioStreamInfo {
   codecName: string | null;
   profile: AacProfile | null;
   bitrate: number;
+  channels?: number | null;
+  channelLayout?: string | null;
+  sampleRate?: number | null;
+  language?: string | null;
+  title?: string | null;
+  isDefault?: boolean;
 }
 
 /** Packet-derived video data needed for accurate HLS playlists. */

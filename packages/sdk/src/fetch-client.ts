@@ -1490,6 +1490,24 @@ export type AssetOcrResponseDto = {
     /** Normalized y coordinate of box corner 4 (0-1) */
     y4: number;
 };
+export type AssetAudioTrackResponseDto = {
+    /** Audio channel layout */
+    channelLayout: string | null;
+    /** Number of audio channels */
+    channels: number | null;
+    /** Audio codec name */
+    codec: string | null;
+    /** Whether this track is the primary audio stream in default video playback */
+    isDefault: boolean;
+    /** Language code if present */
+    language: string | null;
+    /** Container stream index */
+    streamIndex: number;
+    /** Track title if present */
+    title: string | null;
+    /** Zero-based audio track index ordered by container stream index */
+    trackIndex: number;
+};
 export type SignUpDto = {
     /** User email */
     email: string;
@@ -5206,6 +5224,43 @@ export function viewAsset({ edited, id, key, size, slug }: {
         edited,
         key,
         size,
+        slug
+    }))}`, {
+        ...opts
+    }));
+}
+/**
+ * Get video audio tracks
+ */
+export function getAssetVideoAudioTracks({ id, key, slug }: {
+    id: string;
+    key?: string;
+    slug?: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: AssetAudioTrackResponseDto[];
+    }>(`/assets/${encodeURIComponent(id)}/video/audio-tracks${QS.query(QS.explode({
+        key,
+        slug
+    }))}`, {
+        ...opts
+    }));
+}
+/**
+ * Stream video audio track
+ */
+export function streamAssetVideoAudioTrack({ id, key, slug, trackIndex }: {
+    id: string;
+    key?: string;
+    slug?: string;
+    trackIndex: number;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchBlob<{
+        status: 200;
+        data: Blob;
+    }>(`/assets/${encodeURIComponent(id)}/video/audio-tracks/${encodeURIComponent(trackIndex)}${QS.query(QS.explode({
+        key,
         slug
     }))}`, {
         ...opts

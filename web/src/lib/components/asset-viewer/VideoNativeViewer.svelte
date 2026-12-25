@@ -1,4 +1,5 @@
 <script lang="ts">
+  import VideoAudioTracksControl from '#lib/components/asset-viewer/VideoAudioTracksControl.svelte';
   import VideoRemoteViewer from '#lib/components/asset-viewer/VideoRemoteViewer.svelte';
   import FaceEditor from '#lib/components/asset-viewer/face-editor/FaceEditor.svelte';
   import { assetViewerFadeDuration } from '#lib/constants.ts';
@@ -6,10 +7,17 @@
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { castManager } from '#lib/managers/cast-manager.svelte.ts';
   import { mediaCapabilitiesManager } from '#lib/managers/media-capabilities-manager.svelte.ts';
-  import { createPreloadedQuery } from '#lib/queries/client.ts';
+  import { getAssetVideoAudioTracksQuery } from '#lib/queries/asset.query.ts';
+  import { createPreloadedQuery, createQuery } from '#lib/queries/client.ts';
   import { getPublicConfigQuery } from '#lib/queries/config-public.query.ts';
   import { autoPlayVideo, lang, loopVideo as loopVideoPreference } from '#lib/stores/preferences.store.ts';
-  import { getAssetHlsSessionUrl, getAssetHlsUrl, getAssetMediaUrl, getAssetPlaybackUrl } from '#lib/utils.ts';
+  import {
+    getAssetAudioTrackUrl,
+    getAssetHlsSessionUrl,
+    getAssetHlsUrl,
+    getAssetMediaUrl,
+    getAssetPlaybackUrl,
+  } from '#lib/utils.ts';
   import { AssetMediaSize, type AssetResponseDto } from '@immich/sdk';
   import { Icon, LoadingSpinner, shortcuts } from '@immich/ui';
   import {
@@ -41,9 +49,10 @@
   import 'media-chrome/menu/media-settings-menu';
   import 'media-chrome/menu/media-settings-menu-button';
   import 'media-chrome/menu/media-settings-menu-item';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { useSwipe, type SwipeCustomEvent } from 'svelte-gestures';
   import { t } from 'svelte-i18n';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { fade } from 'svelte/transition';
   import './immich-time-range';
 
@@ -97,6 +106,37 @@
   let hasFocused = $state(false);
   let activeSession: { assetId: string; id: string } | undefined;
   let rebuildCount = 0;
+
+  const audioTracksQuery = createQuery(() => getAssetVideoAudioTracksQuery(assetId));
+  const audioTracks = $derived(audioTracksQuery.data ?? []);
+  const defaultTrackIndex = $derived(
+    audioTracks.find((track) => track.isDefault)?.trackIndex ?? audioTracks[0]?.trackIndex ?? 0,
+  );
+  let activeTrackIndices = $state<number[]>([]);
+  let trackVolumes = $state<Record<number, number>>({});
+  let useFallbackAllAuxiliary = $state(false);
+  let initializedAudioAssetId: string | undefined;
+  let audioAssetId: string | undefined;
+  const audioElementsByTrack = new SvelteMap<number, HTMLAudioElement>();
+  const videoAudioNodes = new WeakMap<
+    HTMLMediaElement,
+    { context: AudioContext; source: MediaElementAudioSourceNode; gain: GainNode }
+  >();
+  const createdAudioContexts = new SvelteSet<AudioContext>();
+
+  const isNativeDefaultOnly = $derived(
+    audioTracks.length <= 1 ||
+      (activeTrackIndices.length === 1 &&
+        activeTrackIndices[0] === defaultTrackIndex &&
+        (trackVolumes[defaultTrackIndex] ?? 1) === 1),
+  );
+  const auxiliaryTrackIndices = $derived(
+    audioTracks.length <= 1
+      ? []
+      : useFallbackAllAuxiliary
+        ? activeTrackIndices
+        : activeTrackIndices.filter((index) => index !== defaultTrackIndex),
+  );
 
   const MAX_REBUILDS = 1;
   const SESSION_ID_REGEX = /\/video\/stream\/([0-9a-f-]{36})\//;
@@ -179,6 +219,76 @@
 
   const isHlsElement = (el: HTMLVideoElement | undefined): el is HlsVideoElement => {
     return el?.tagName === 'HLS-VIDEO';
+  };
+
+  const getRawVideoElement = (el: HTMLVideoElement | undefined): HTMLVideoElement | undefined => {
+    if (!el) {
+      return undefined;
+    }
+    return isHlsElement(el) ? el.nativeEl : el;
+  };
+
+  const disposeAuxiliaryAudioElements = () => {
+    for (const audio of audioElementsByTrack.values()) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+    audioElementsByTrack.clear();
+  };
+
+  const applyAuxiliaryAudioState = (audio: HTMLAudioElement, rawVideo: HTMLVideoElement, trackIndex: number) => {
+    audio.muted = rawVideo.muted;
+    audio.volume = Math.max(0, Math.min(1, rawVideo.volume * (trackVolumes[trackIndex] ?? 1)));
+    audio.playbackRate = rawVideo.playbackRate;
+    audio.loop = rawVideo.loop;
+  };
+
+  const getOrCreateAuxiliaryAudio = (trackIndex: number, rawVideo: HTMLVideoElement): HTMLAudioElement => {
+    const existing = audioElementsByTrack.get(trackIndex);
+    if (existing) {
+      return existing;
+    }
+
+    const audio = new Audio();
+    audio.preload = 'auto';
+    audio.src = getAssetAudioTrackUrl({ id: assetId, trackIndex, cacheKey });
+    applyAuxiliaryAudioState(audio, rawVideo, trackIndex);
+    const syncInitialPosition = () => {
+      if (!activeTrackIndices.includes(trackIndex) || !auxiliaryTrackIndices.includes(trackIndex)) {
+        return;
+      }
+      if (Math.abs(audio.currentTime - rawVideo.currentTime) > 0.08) {
+        audio.currentTime = rawVideo.currentTime;
+      }
+      if (!rawVideo.paused && !rawVideo.ended) {
+        void audio.play().catch(() => {});
+      }
+    };
+    audio.addEventListener('loadedmetadata', syncInitialPosition, { once: true });
+    audio.addEventListener('canplay', syncInitialPosition, { once: true });
+    audioElementsByTrack.set(trackIndex, audio);
+    return audio;
+  };
+
+  const handleToggleTrack = (trackIndex: number) => {
+    if (activeTrackIndices.includes(trackIndex)) {
+      activeTrackIndices = activeTrackIndices.filter((index) => index !== trackIndex);
+      return;
+    }
+    activeTrackIndices = [...activeTrackIndices, trackIndex].sort((a, b) => a - b);
+  };
+
+  const handleSelectSingleTrack = (trackIndex: number) => {
+    activeTrackIndices = [trackIndex];
+  };
+
+  const handleSelectAllTracks = () => {
+    activeTrackIndices = audioTracks.map((track) => track.trackIndex);
+  };
+
+  const handleTrackVolumeChange = (trackIndex: number, volume: number) => {
+    trackVolumes = { ...trackVolumes, [trackIndex]: Math.max(0, Math.min(1, volume)) };
   };
 
   const wireHlsListeners = (el: HlsVideoElement, assetId: string, resumeTime?: number) => {
@@ -274,7 +384,183 @@
     return () => window.removeEventListener('pagehide', onPagehide);
   });
 
+  $effect(() => {
+    const currentAssetId = assetId;
+    const tracksCount = audioTracks.length;
+    const currentDefault = defaultTrackIndex;
+
+    untrack(() => {
+      if (audioAssetId !== currentAssetId) {
+        disposeAuxiliaryAudioElements();
+        audioAssetId = currentAssetId;
+        initializedAudioAssetId = undefined;
+        activeTrackIndices = [];
+        trackVolumes = {};
+        useFallbackAllAuxiliary = false;
+      }
+
+      if (tracksCount > 0 && initializedAudioAssetId !== currentAssetId) {
+        initializedAudioAssetId = currentAssetId;
+        activeTrackIndices = [currentDefault];
+      }
+    });
+  });
+
+  $effect(() => {
+    void hasLoadedMetadata;
+    const rawVideo = getRawVideoElement(videoPlayer);
+    const activeAux = auxiliaryTrackIndices;
+    const tracksCount = audioTracks.length;
+    const currentDefault = defaultTrackIndex;
+    const currentActive = activeTrackIndices;
+    const fallbackAll = useFallbackAllAuxiliary;
+    const nativeDefaultOnly = isNativeDefaultOnly;
+    const defaultGain = currentActive.includes(currentDefault) ? (trackVolumes[currentDefault] ?? 1) : 0;
+
+    if (!rawVideo || tracksCount <= 1) {
+      return;
+    }
+
+    let videoNode = videoAudioNodes.get(rawVideo);
+    if (!videoNode && !nativeDefaultOnly && !fallbackAll) {
+      try {
+        const context = new AudioContext();
+        const source = context.createMediaElementSource(rawVideo);
+        const gain = context.createGain();
+        source.connect(gain);
+        gain.connect(context.destination);
+        videoNode = { context, source, gain };
+        videoAudioNodes.set(rawVideo, videoNode);
+        createdAudioContexts.add(context);
+      } catch {
+        useFallbackAllAuxiliary = true;
+        return;
+      }
+    }
+
+    if (videoNode) {
+      if (videoNode.context.state === 'suspended' && !rawVideo.paused) {
+        void videoNode.context.resume().catch(() => {});
+      }
+      videoNode.gain.gain.value = fallbackAll ? 0 : defaultGain;
+    }
+
+    untrack(() => {
+      const activeAuxSet = new Set(activeAux);
+      for (const [trackIndex, audio] of audioElementsByTrack) {
+        if (!activeAuxSet.has(trackIndex)) {
+          audio.pause();
+        }
+      }
+
+      for (const trackIndex of activeAux) {
+        const audio = getOrCreateAuxiliaryAudio(trackIndex, rawVideo);
+        applyAuxiliaryAudioState(audio, rawVideo, trackIndex);
+        if (audio.readyState >= 1 && Math.abs(audio.currentTime - rawVideo.currentTime) > 0.12) {
+          audio.currentTime = rawVideo.currentTime;
+        }
+        if (!rawVideo.paused && !rawVideo.ended && !rawVideo.seeking && audio.paused) {
+          void audio.play().catch(() => {});
+        }
+      }
+    });
+
+    const onPlay = () => {
+      const node = videoAudioNodes.get(rawVideo);
+      if (node && node.context.state === 'suspended') {
+        void node.context.resume().catch(() => {});
+      }
+      for (const trackIndex of activeAux) {
+        const audio = getOrCreateAuxiliaryAudio(trackIndex, rawVideo);
+        applyAuxiliaryAudioState(audio, rawVideo, trackIndex);
+        if (Math.abs(audio.currentTime - rawVideo.currentTime) > 0.08) {
+          audio.currentTime = rawVideo.currentTime;
+        }
+        void audio.play().catch(() => {});
+      }
+    };
+
+    const onPauseOrStop = () => {
+      for (const audio of audioElementsByTrack.values()) {
+        audio.pause();
+      }
+    };
+
+    const onSeekingSync = () => {
+      for (const trackIndex of activeAux) {
+        const audio = getOrCreateAuxiliaryAudio(trackIndex, rawVideo);
+        audio.currentTime = rawVideo.currentTime;
+      }
+    };
+
+    const onSeeked = () => {
+      for (const trackIndex of activeAux) {
+        const audio = getOrCreateAuxiliaryAudio(trackIndex, rawVideo);
+        audio.currentTime = rawVideo.currentTime;
+        if (!rawVideo.paused && !rawVideo.ended) {
+          void audio.play().catch(() => {});
+        }
+      }
+    };
+
+    const onTimeUpdate = () => {
+      if (rawVideo.paused || rawVideo.seeking) {
+        return;
+      }
+      for (const trackIndex of activeAux) {
+        const audio = audioElementsByTrack.get(trackIndex);
+        if (!audio || audio.readyState < 2) {
+          continue;
+        }
+        if (audio.paused) {
+          void audio.play().catch(() => {});
+        }
+        if (Math.abs(audio.currentTime - rawVideo.currentTime) > 0.12) {
+          audio.currentTime = rawVideo.currentTime;
+        }
+      }
+    };
+
+    const onRateOrVolumeChange = () => {
+      for (const trackIndex of activeAux) {
+        const audio = audioElementsByTrack.get(trackIndex);
+        if (audio) {
+          applyAuxiliaryAudioState(audio, rawVideo, trackIndex);
+        }
+      }
+    };
+
+    rawVideo.addEventListener('play', onPlay);
+    rawVideo.addEventListener('playing', onPlay);
+    rawVideo.addEventListener('pause', onPauseOrStop);
+    rawVideo.addEventListener('waiting', onPauseOrStop);
+    rawVideo.addEventListener('ended', onPauseOrStop);
+    rawVideo.addEventListener('seeking', onSeekingSync);
+    rawVideo.addEventListener('seeked', onSeeked);
+    rawVideo.addEventListener('timeupdate', onTimeUpdate);
+    rawVideo.addEventListener('ratechange', onRateOrVolumeChange);
+    rawVideo.addEventListener('volumechange', onRateOrVolumeChange);
+
+    return () => {
+      rawVideo.removeEventListener('play', onPlay);
+      rawVideo.removeEventListener('playing', onPlay);
+      rawVideo.removeEventListener('pause', onPauseOrStop);
+      rawVideo.removeEventListener('waiting', onPauseOrStop);
+      rawVideo.removeEventListener('ended', onPauseOrStop);
+      rawVideo.removeEventListener('seeking', onSeekingSync);
+      rawVideo.removeEventListener('seeked', onSeeked);
+      rawVideo.removeEventListener('timeupdate', onTimeUpdate);
+      rawVideo.removeEventListener('ratechange', onRateOrVolumeChange);
+      rawVideo.removeEventListener('volumechange', onRateOrVolumeChange);
+    };
+  });
+
   onDestroy(() => {
+    disposeAuxiliaryAudioElements();
+    for (const context of createdAudioContexts) {
+      void context.close().catch(() => {});
+    }
+    createdAudioContexts.clear();
     if (videoPlayer) {
       videoPlayer.src = '';
     }
@@ -481,6 +767,19 @@
                 <Icon slot="high" icon={mdiVolumeHigh} />
               </media-mute-button>
             </div>
+
+            {#if audioTracks.length > 1}
+              <VideoAudioTracksControl
+                tracks={audioTracks}
+                {activeTrackIndices}
+                {defaultTrackIndex}
+                {trackVolumes}
+                onToggleTrack={handleToggleTrack}
+                onSelectSingleTrack={handleSelectSingleTrack}
+                onSelectAllTracks={handleSelectAllTracks}
+                onTrackVolumeChange={handleTrackVolumeChange}
+              />
+            {/if}
 
             {#if extendedControls}
               <media-fullscreen-button class="shrink-0 rounded-full p-2 outline-none">

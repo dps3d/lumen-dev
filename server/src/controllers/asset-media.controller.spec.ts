@@ -216,5 +216,60 @@ describe(AssetMediaController.name, () => {
         expect(headers['cross-origin-resource-policy']).toBeUndefined();
       });
     });
+
+    describe('GET /assets/:id/video/audio-tracks', () => {
+      it('should return audio tracks for a valid asset id', async () => {
+        const assetId = factory.uuid();
+        const tracks = [
+          {
+            trackIndex: 0,
+            streamIndex: 1,
+            codec: 'aac',
+            channels: 2,
+            channelLayout: 'stereo',
+            language: 'eng',
+            title: 'System',
+            isDefault: true,
+          },
+        ];
+        service.getVideoAudioTracks.mockResolvedValue(tracks);
+
+        const { status, body } = await request(ctx.getHttpServer()).get(`/assets/${assetId}/video/audio-tracks`);
+
+        expect(status).toBe(200);
+        expect(body).toEqual(tracks);
+        expect(service.getVideoAudioTracks).toHaveBeenCalledWith(undefined, assetId);
+      });
+
+      it('should reject an invalid asset id', async () => {
+        const { status } = await request(ctx.getHttpServer()).get('/assets/not-a-uuid/video/audio-tracks');
+
+        expect(status).toBe(400);
+        expect(service.getVideoAudioTracks).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('GET /assets/:id/video/audio-tracks/:trackIndex', () => {
+      it('should reject a negative track index', async () => {
+        const { status } = await request(ctx.getHttpServer()).get(`/assets/${factory.uuid()}/video/audio-tracks/-1`);
+
+        expect(status).toBe(400);
+        expect(service.streamVideoAudioTrack).not.toHaveBeenCalled();
+      });
+
+      it('should reject a track index above 31', async () => {
+        const { status } = await request(ctx.getHttpServer()).get(`/assets/${factory.uuid()}/video/audio-tracks/32`);
+
+        expect(status).toBe(400);
+        expect(service.streamVideoAudioTrack).not.toHaveBeenCalled();
+      });
+
+      it('should reject a non-integer track index', async () => {
+        const { status } = await request(ctx.getHttpServer()).get(`/assets/${factory.uuid()}/video/audio-tracks/abc`);
+
+        expect(status).toBe(400);
+        expect(service.streamVideoAudioTrack).not.toHaveBeenCalled();
+      });
+    });
   });
 });

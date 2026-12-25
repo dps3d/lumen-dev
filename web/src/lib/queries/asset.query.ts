@@ -9,6 +9,7 @@ import {
   getAssetInfo,
   getAssetOcr,
   getAssetStatistics,
+  getAssetVideoAudioTracks,
   removeAssetEdits,
   runAssetJobs,
   updateAsset,
@@ -46,6 +47,12 @@ export const getAssetEditsQuery = (id: string) =>
     queryKey: QueryKeys.assetEdits({ id }),
     queryFn: ({ signal }) => getAssetEdits({ id }, { signal }),
     staleTime: 0,
+  });
+
+export const getAssetVideoAudioTracksQuery = (id: string) =>
+  queryOptions({
+    queryKey: QueryKeys.assetAudioTracks({ id }),
+    queryFn: ({ signal }) => getAssetVideoAudioTracks({ id }, { signal }),
   });
 
 export const checkBulkUploadMutation = () => asMutation(checkBulkUpload, { meta: { error: { toast: false } } });
