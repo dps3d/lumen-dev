@@ -417,11 +417,35 @@
     const nativeDefaultOnly = isNativeDefaultOnly;
     const defaultGain = currentActive.includes(currentDefault) ? (trackVolumes[currentDefault] ?? 1) : 0;
 
-    if (!rawVideo || tracksCount <= 1) {
+    if (!rawVideo) {
       return;
     }
 
     let videoNode = videoAudioNodes.get(rawVideo);
+    if (tracksCount <= 1) {
+      if (!videoNode) {
+        return;
+      }
+
+      const existingNode = videoNode;
+      existingNode.gain.gain.value = 1;
+      if (existingNode.context.state === 'suspended' && !rawVideo.paused) {
+        void existingNode.context.resume().catch(() => {});
+      }
+
+      const onSingleTrackPlay = () => {
+        if (existingNode.context.state === 'suspended') {
+          void existingNode.context.resume().catch(() => {});
+        }
+      };
+
+      rawVideo.addEventListener('play', onSingleTrackPlay);
+      rawVideo.addEventListener('playing', onSingleTrackPlay);
+      return () => {
+        rawVideo.removeEventListener('play', onSingleTrackPlay);
+        rawVideo.removeEventListener('playing', onSingleTrackPlay);
+      };
+    }
     if (!videoNode && !nativeDefaultOnly && !fallbackAll) {
       try {
         const context = new AudioContext();

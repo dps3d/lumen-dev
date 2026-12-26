@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import sanitize from 'sanitize-filename';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { Asset, AuthSharedLink } from 'src/database.js';
@@ -33,7 +39,7 @@ import {
 import { AuthRequest } from 'src/middleware/auth.guard.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
-import type { UploadFile, UploadRequest } from 'src/types.js';
+import type { AudioStreamInfo, UploadFile, UploadRequest } from 'src/types.js';
 import { requireUploadAccess } from 'src/utils/access.js';
 import { asUploadRequest, onBeforeLink } from 'src/utils/asset.util.js';
 import { isAssetChecksumConstraint } from 'src/utils/database.js';
@@ -52,10 +58,21 @@ export interface AssetMediaRedirectResponse {
 
 @Injectable()
 export class AssetMediaService extends BaseService {
+  private static readonly AUDIO_PROBE_CACHE_TTL_MS = 10 * 60 * 1000;
+  private static readonly AUDIO_PROBE_CACHE_MAX_SIZE = 500;
+  private static readonly MAX_CONCURRENT_AUDIO_EXTRACTIONS = 2;
+  private static readonly MAX_QUEUED_AUDIO_EXTRACTIONS = 32;
+  private activeAudioExtractions = 0;
+  private audioExtractionWaiters: Array<() => void> = [];
   private pendingAudioExtractions = new Map<string, Promise<void>>();
+  private audioStreamsCache = new Map<
+    string,
+    { expiresAt: number; originalPath: string; streams: AudioStreamInfo[] }
+  >();
 
   @OnEvent({ name: 'AssetDelete' })
   async onAssetDelete({ assetId, userId }: ArgOf<'AssetDelete'>): Promise<void> {
+    this.audioStreamsCache.delete(assetId);
     await this.storageRepository.unlinkDir(StorageCore.getAudioTrackFolder({ id: assetId, ownerId: userId }), {
       recursive: true,
       force: true,
@@ -339,9 +356,10 @@ export class AssetMediaService extends BaseService {
       throw new NotFoundException('Asset not found or asset is not a video');
     }
 
-    const { audioStreams } = await this.mediaRepository.probe(asset.originalPath);
+    const audioStreams = await this.getProbedAudioStreams(asset);
     const primaryStreamIndex = audioStreams[0]?.index;
     const sortedStreams = [...audioStreams].sort((a, b) => a.index - b.index);
+    const hideMetadata = isMetadataHidden(auth);
 
     return sortedStreams.map((stream, trackIndex) => ({
       trackIndex,
@@ -349,8 +367,8 @@ export class AssetMediaService extends BaseService {
       codec: stream.codecName,
       channels: stream.channels ?? null,
       channelLayout: stream.channelLayout ?? null,
-      language: stream.language ?? null,
-      title: stream.title ?? null,
+      language: hideMetadata ? null : (stream.language ?? null),
+      title: hideMetadata ? null : (stream.title ?? null),
       isDefault: stream.index === primaryStreamIndex,
     }));
   }
@@ -363,7 +381,7 @@ export class AssetMediaService extends BaseService {
       throw new NotFoundException('Asset not found or asset is not a video');
     }
 
-    const { audioStreams } = await this.mediaRepository.probe(asset.originalPath);
+    const audioStreams = await this.getProbedAudioStreams(asset);
     const sortedStreams = [...audioStreams].sort((a, b) => a.index - b.index);
     const targetStream = sortedStreams[trackIndex];
     if (!targetStream) {
@@ -374,7 +392,10 @@ export class AssetMediaService extends BaseService {
     if (!(await this.storageRepository.checkFileExists(cachedPath))) {
       let extraction = this.pendingAudioExtractions.get(cachedPath);
       if (!extraction) {
-        extraction = (async () => {
+        extraction = this.withAudioExtractionSlot(async () => {
+          if (await this.storageRepository.checkFileExists(cachedPath)) {
+            return;
+          }
           this.storageCore.ensureFolders(cachedPath);
           const tempPath = `${cachedPath}.${this.cryptoRepository.randomUUID()}.tmp.m4a`;
           try {
@@ -384,7 +405,7 @@ export class AssetMediaService extends BaseService {
             await this.storageRepository.unlink(tempPath);
             throw error;
           }
-        })().finally(() => {
+        }).finally(() => {
           this.pendingAudioExtractions.delete(cachedPath);
         });
         this.pendingAudioExtractions.set(cachedPath, extraction);
@@ -398,6 +419,49 @@ export class AssetMediaService extends BaseService {
       contentType: 'audio/mp4',
       cacheControl: CacheControl.PrivateWithCache,
     });
+  }
+
+  private async getProbedAudioStreams(asset: { id: string; originalPath: string }): Promise<AudioStreamInfo[]> {
+    const now = Date.now();
+    const cached = this.audioStreamsCache.get(asset.id);
+    if (cached && cached.originalPath === asset.originalPath && cached.expiresAt > now) {
+      return cached.streams;
+    }
+
+    const { audioStreams } = await this.mediaRepository.probe(asset.originalPath);
+    if (this.audioStreamsCache.size >= AssetMediaService.AUDIO_PROBE_CACHE_MAX_SIZE) {
+      const oldestKey = this.audioStreamsCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.audioStreamsCache.delete(oldestKey);
+      }
+    }
+
+    this.audioStreamsCache.set(asset.id, {
+      expiresAt: now + AssetMediaService.AUDIO_PROBE_CACHE_TTL_MS,
+      originalPath: asset.originalPath,
+      streams: audioStreams,
+    });
+    return audioStreams;
+  }
+
+  private async withAudioExtractionSlot<T>(task: () => Promise<T>): Promise<T> {
+    if (this.activeAudioExtractions >= AssetMediaService.MAX_CONCURRENT_AUDIO_EXTRACTIONS) {
+      if (this.audioExtractionWaiters.length >= AssetMediaService.MAX_QUEUED_AUDIO_EXTRACTIONS) {
+        throw new ServiceUnavailableException('Too many concurrent audio extractions');
+      }
+      await new Promise<void>((resolve) => {
+        this.audioExtractionWaiters.push(resolve);
+      });
+    }
+
+    this.activeAudioExtractions++;
+    try {
+      return await task();
+    } finally {
+      this.activeAudioExtractions--;
+      const next = this.audioExtractionWaiters.shift();
+      next?.();
+    }
   }
 
   async bulkUploadCheck(auth: AuthDto, dto: AssetBulkUploadCheckDto): Promise<AssetBulkUploadCheckResponseDto> {

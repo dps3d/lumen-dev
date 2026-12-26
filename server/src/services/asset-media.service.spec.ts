@@ -951,6 +951,43 @@ describe(AssetMediaService.name, () => {
 
       await expect(sut.getVideoAudioTracks(authStub.admin, asset.id)).rejects.toBeInstanceOf(NotFoundException);
     });
+
+    it('should omit stream title and language when metadata is hidden on a shared link', async () => {
+      const asset = AssetFactory.create({ type: AssetType.Video, originalPath: '/original/gameplay.mp4' });
+      const auth = AuthFactory.from().sharedLink({ showExif: false }).build();
+      mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValue(asset);
+      mocks.media.probe.mockResolvedValue({
+        format: { duration: 10, bitrate: 5000, isFragmented: false },
+        videoStreams: [],
+        audioStreams: [
+          {
+            index: 1,
+            codecName: 'aac',
+            profile: null,
+            bitrate: 192_000,
+            channels: 2,
+            channelLayout: 'stereo',
+            language: 'ukr',
+            title: 'Oleh Microphone',
+            isDefault: true,
+          },
+        ],
+      });
+
+      await expect(sut.getVideoAudioTracks(auth, asset.id)).resolves.toEqual([
+        {
+          trackIndex: 0,
+          streamIndex: 1,
+          codec: 'aac',
+          channels: 2,
+          channelLayout: 'stereo',
+          language: null,
+          title: null,
+          isDefault: true,
+        },
+      ]);
+    });
   });
 
   describe('streamVideoAudioTrack', () => {
@@ -1044,6 +1081,76 @@ describe(AssetMediaService.name, () => {
       mocks.asset.getById.mockResolvedValue(asset);
 
       await expect(sut.streamVideoAudioTrack(authStub.admin, asset.id, 0)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('should reuse cached probe result across audio track calls until asset deletion', async () => {
+      const asset = AssetFactory.create({ type: AssetType.Video, originalPath: '/original/gameplay.mp4' });
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValue(asset);
+      mocks.media.probe.mockResolvedValue({
+        format: { duration: 10, bitrate: 5000, isFragmented: false },
+        videoStreams: [],
+        audioStreams: [{ index: 1, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 }],
+      });
+      mocks.storage.checkFileExists.mockResolvedValue(true);
+      mocks.storage.unlinkDir.mockResolvedValue();
+
+      await sut.getVideoAudioTracks(authStub.admin, asset.id);
+      await sut.streamVideoAudioTrack(authStub.admin, asset.id, 0);
+      await sut.streamVideoAudioTrack(authStub.admin, asset.id, 0);
+
+      expect(mocks.media.probe).toHaveBeenCalledTimes(1);
+
+      await sut.onAssetDelete({ assetId: asset.id, userId: asset.ownerId });
+      await sut.getVideoAudioTracks(authStub.admin, asset.id);
+
+      expect(mocks.media.probe).toHaveBeenCalledTimes(2);
+    });
+
+    it('should cap concurrent audio extractions to prevent resource exhaustion', async () => {
+      const asset = AssetFactory.create({ type: AssetType.Video, originalPath: '/original/gameplay.mp4' });
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValue(asset);
+      mocks.media.probe.mockResolvedValue({
+        format: { duration: 10, bitrate: 5000, isFragmented: false },
+        videoStreams: [],
+        audioStreams: [
+          { index: 1, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 },
+          { index: 2, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 },
+          { index: 3, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 },
+          { index: 4, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 },
+        ],
+      });
+      mocks.storage.checkFileExists.mockResolvedValue(false);
+      mocks.crypto.randomUUID.mockReturnValue('temp-uuid');
+      mocks.storage.rename.mockResolvedValue();
+
+      let activeCount = 0;
+      let peakCount = 0;
+      const resolvers: Array<() => void> = [];
+      mocks.media.extractAudioTrack.mockImplementation(async () => {
+        activeCount++;
+        peakCount = Math.max(peakCount, activeCount);
+        await new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        });
+        activeCount--;
+      });
+
+      const pendingCalls = [0, 1, 2, 3].map((trackIndex) => sut.streamVideoAudioTrack(authStub.admin, asset.id, trackIndex));
+
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(peakCount).toBe(2);
+
+      while (resolvers.length > 0) {
+        const next = resolvers.shift();
+        next?.();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+
+      await Promise.all(pendingCalls);
+      expect(peakCount).toBe(2);
+      expect(mocks.media.extractAudioTrack).toHaveBeenCalledTimes(4);
     });
   });
 

@@ -381,6 +381,10 @@ export class MediaRepository {
   }
 
   extractAudioTrack(input: string, output: string, stream: { index: number; channels?: number | null }): Promise<void> {
+    if (!Number.isSafeInteger(stream.index) || stream.index < 0) {
+      return Promise.reject(new TypeError('Invalid audio stream index'));
+    }
+
     const outputOptions = [
       '-vn',
       '-sn',

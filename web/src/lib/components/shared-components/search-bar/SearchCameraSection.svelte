@@ -1,5 +1,6 @@
 <script lang="ts">
   import Combobox, { asComboboxOptions, asSelectedOption } from '#lib/components/shared-components/Combobox.svelte';
+  import { findCaseInsensitiveMatch } from '#lib/components/shared-components/search-bar/search-bar-utils.ts';
   import { searchManager } from '#lib/managers/search-manager.svelte.ts';
   import { createQuery } from '#lib/queries/client.ts';
   import { getSearchSuggestionsQuery } from '#lib/queries/search.query.ts';
@@ -34,17 +35,9 @@
   const models = $derived(asValues(queries.models.data));
   const lensModels = $derived(asValues(queries.lensModels.data));
 
-  const findMatchingValue = (values: string[], target: string | undefined) => {
-    if (target === undefined) {
-      return undefined;
-    }
-    const normalized = target.trim().toLowerCase();
-    return values.find((value) => value.trim().toLowerCase() === normalized);
-  };
-
   $effect(() => {
     if (queries.makes.data && filters.make) {
-      const matched = findMatchingValue(makes, filters.make);
+      const matched = findCaseInsensitiveMatch(makes, filters.make);
       if (matched === undefined) {
         filters.make = undefined;
       } else if (matched !== filters.make) {
@@ -55,7 +48,7 @@
 
   $effect(() => {
     if (queries.models.data && filters.model) {
-      const matched = findMatchingValue(models, filters.model);
+      const matched = findCaseInsensitiveMatch(models, filters.model);
       if (matched === undefined) {
         filters.model = undefined;
       } else if (matched !== filters.model) {
@@ -66,7 +59,7 @@
 
   $effect(() => {
     if (queries.lensModels.data && filters.lensModel) {
-      const matched = findMatchingValue(lensModels, filters.lensModel);
+      const matched = findCaseInsensitiveMatch(lensModels, filters.lensModel);
       if (matched === undefined) {
         filters.lensModel = undefined;
       } else if (matched !== filters.lensModel) {

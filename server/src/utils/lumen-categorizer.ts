@@ -48,10 +48,12 @@ const IGNORED_DEVICE_VALUES = new Set(['unknown', 'none', 'n/a', 'null', 'undefi
 const MOBILE_PREFIX_IGNORE_REGEX =
   /^(?:img|vid|pxl|mvimg|dsc|mov|dcim|rpreplay|screenrecording|screen_recording|screenshot|svid|inshot|vn\d)\b/i;
 
+const MAX_CLASSIFIABLE_FILENAME_LENGTH = 512;
+
 const NVIDIA_CLIP_REGEX =
   /^(.+?)\s+\d{4}\.\d{2}\.\d{2}\s+-\s+\d{2}\.\d{2}\.\d{2}(?:\.\d+)*(?:\.DVR)?\.[A-Za-z0-9]+$/i;
 
-const GENERIC_DVR_REGEX = /^(.+?)(?:\s+\d{4}[._-]\d{2}[._-]\d{2}.*)?\.DVR\.[A-Za-z0-9]+$/i;
+const GENERIC_DVR_REGEX = /^.+\.DVR\.[A-Za-z0-9]{1,16}$/i;
 
 const AMD_RELIVE_REGEX = /^(.+?)_(?:replay_)?\d{4}\.\d{2}\.\d{2}-\d{2}\.\d{2}(?:[._-]\d+)*\.[A-Za-z0-9]+$/i;
 
@@ -144,6 +146,14 @@ export const classifyLumenAsset = ({
           defaultName: deviceName,
         },
       ],
+      hideFromTimeline: false,
+    };
+  }
+
+  if (!fileName || fileName.length > MAX_CLASSIFIABLE_FILENAME_LENGTH) {
+    return {
+      category: 'other',
+      albums: [],
       hideFromTimeline: false,
     };
   }

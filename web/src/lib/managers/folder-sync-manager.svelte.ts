@@ -1,7 +1,8 @@
+import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { uploadManager } from '#lib/managers/upload-manager.svelte.ts';
 import {
-  fileUploadHandlerWithResults,
+  checkAndUploadMediaBatch,
   isSupportedMediaFile,
   openFolderUploadDialog,
   type FileUploadOutcome,
@@ -54,6 +55,7 @@ export interface SyncedFolderSummary {
 }
 
 interface StoredFolderRecord extends SyncedFolderSummary {
+  userId: string;
   handle: DirectoryPickerHandle;
 }
 
@@ -117,12 +119,14 @@ const waitForTransaction = (transaction: IDBTransaction): Promise<void> =>
     );
   });
 
-const getAllFolderRecords = async (): Promise<StoredFolderRecord[]> => {
+const getCurrentUserId = (): string | null => (authManager.authenticated ? authManager.user.id : null);
+
+const getAllFolderRecords = async (userId: string): Promise<StoredFolderRecord[]> => {
   const db = await openDatabase();
   try {
     const tx = db.transaction(FOLDERS_STORE, 'readonly');
     const records = await requestToPromise(tx.objectStore(FOLDERS_STORE).getAll() as IDBRequest<StoredFolderRecord[]>);
-    return records.sort((a, b) => a.addedAt - b.addedAt);
+    return records.filter((record) => record.userId === userId).sort((a, b) => a.addedAt - b.addedAt);
   } finally {
     db.close();
   }
@@ -280,7 +284,7 @@ class FolderSyncManager {
   activeFolderId = $state<string | null>(null);
   progressMessage = $state('');
 
-  #loaded = false;
+  #loadedUserId: string | null = null;
   #recordsById = new Map<string, StoredFolderRecord>();
 
   constructor() {
@@ -294,22 +298,35 @@ class FolderSyncManager {
   }
 
   resetState() {
+    this.folders = [];
+    this.#recordsById.clear();
+    this.#loadedUserId = null;
     this.isSyncing = false;
     this.activeFolderId = null;
     this.progressMessage = '';
   }
 
   async load(force = false): Promise<void> {
-    if (!this.isDirectoryPickerSupported || (this.#loaded && !force)) {
+    if (!this.isDirectoryPickerSupported) {
+      return;
+    }
+
+    const userId = getCurrentUserId();
+    if (!userId) {
+      this.resetState();
+      return;
+    }
+
+    if (this.#loadedUserId === userId && !force) {
       return;
     }
 
     this.isLoading = true;
     try {
-      const records = await getAllFolderRecords();
+      const records = await getAllFolderRecords(userId);
       this.#recordsById = new Map(records.map((record) => [record.id, record]));
       this.folders = records.map((record) => toSummary(record));
-      this.#loaded = true;
+      this.#loadedUserId = userId;
     } finally {
       this.isLoading = false;
     }
@@ -317,6 +334,11 @@ class FolderSyncManager {
 
   async addFolder(): Promise<boolean> {
     if (typeof showDirectoryPicker !== 'function') {
+      return false;
+    }
+
+    const userId = getCurrentUserId();
+    if (!userId) {
       return false;
     }
 
@@ -341,6 +363,7 @@ class FolderSyncManager {
 
     const record: StoredFolderRecord = {
       id: crypto.randomUUID(),
+      userId,
       name: handle.name,
       addedAt: Date.now(),
       lastSyncedAt: null,
@@ -355,12 +378,20 @@ class FolderSyncManager {
   }
 
   async removeFolder(folderId: string): Promise<void> {
+    await this.load();
+    if (!this.#recordsById.has(folderId)) {
+      return;
+    }
     await deleteFolderAndCache(folderId);
     this.#recordsById.delete(folderId);
     this.folders = this.folders.filter((folder) => folder.id !== folderId);
   }
 
   async clearFolderCache(folderId: string): Promise<void> {
+    await this.load();
+    if (!this.#recordsById.has(folderId)) {
+      return;
+    }
     await clearSyncedFilesCache(folderId);
     toastManager.info(get(t)('folder_sync_cache_cleared'));
   }
@@ -478,10 +509,7 @@ class FolderSyncManager {
     let outcomes: FileUploadOutcome[] = [];
     if (pending.length > 0) {
       this.progressMessage = translate('folder_sync_uploading');
-      outcomes = await fileUploadHandlerWithResults({
-        files: pending.map((item) => item.file),
-        silentUnsupported: true,
-      });
+      outcomes = await checkAndUploadMediaBatch(pending.map((item) => item.file));
 
       const now = Date.now();
       const toStore: StoredSyncedFileRecord[] = [];

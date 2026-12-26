@@ -112,5 +112,23 @@ describe('lumen-categorizer', () => {
         hideFromTimeline: false,
       });
     });
+
+    it('should safely skip regex evaluation on oversized adversarial filenames', () => {
+      const adversarialFileName = `${'Replay 2026-12-19 19-52-25 '.repeat(1000)}.txt`;
+      const startedAt = performance.now();
+      const result = classifyLumenAsset({
+        originalFileName: adversarialFileName,
+        type: 'VIDEO',
+        locale: 'uk',
+      });
+      const elapsedMs = performance.now() - startedAt;
+
+      expect(result).toEqual({
+        category: 'other',
+        albums: [],
+        hideFromTimeline: false,
+      });
+      expect(elapsedMs).toBeLessThan(50);
+    });
   });
 });

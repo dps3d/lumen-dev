@@ -124,6 +124,14 @@ export const getSearchTypePlaceholder = (type: string) => {
 export const getSearchPlacesTitle = (city?: string, state?: string, country?: string) =>
   [city, state, country].filter(Boolean).join(', ') || undefined;
 
+export const findCaseInsensitiveMatch = (values: string[], target: string | undefined): string | undefined => {
+  if (target === undefined) {
+    return undefined;
+  }
+  const normalized = target.trim().toLowerCase();
+  return values.find((value) => value.trim().toLowerCase() === normalized);
+};
+
 export const getSearchDeviceTitle = (make?: string, model?: string) => {
   const $t = get(t);
   if (model === '' || (model === undefined && make === '')) {

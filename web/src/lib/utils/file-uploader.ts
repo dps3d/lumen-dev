@@ -146,16 +146,13 @@ export const openFolderUploadDialog = async (options: { albumId?: string } = {})
     return [];
   }
 
-  return fileUploadHandlerWithResults({
-    files: mediaFiles,
-    albumId: options.albumId,
-    silentUnsupported: true,
-  });
+  return checkAndUploadMediaBatch(mediaFiles, { albumId: options.albumId });
 };
 
-type FileUploadHandlerParams = Omit<FileUploaderParams, 'deviceAssetId' | 'assetFile'> & {
+type FileUploadHandlerParams = Omit<FileUploaderParams, 'deviceAssetId' | 'assetFile' | 'skipDuplicateCheck'> & {
   files: File[];
   silentUnsupported?: boolean;
+  precheckedFiles?: Set<File>;
 };
 
 export const fileUploadHandlerWithResults = async ({
@@ -163,16 +160,24 @@ export const fileUploadHandlerWithResults = async ({
   albumId,
   isLockedAssets = false,
   silentUnsupported = false,
+  precheckedFiles,
 }: FileUploadHandlerParams): Promise<FileUploadOutcome[]> => {
   const extensions = uploadManager.getExtensions();
   const promises: Array<Promise<FileUploadOutcome>> = [];
   for (const file of files) {
     if (isSupportedMediaFile(file, extensions)) {
       const deviceAssetId = getDeviceAssetId(file);
+      const skipDuplicateCheck = precheckedFiles?.has(file) ?? false;
       uploadAssetsStore.addItem({ id: deviceAssetId, file, albumId });
       promises.push(
         uploadExecutionQueue.addTask(async () => {
-          const result = await fileUploader({ deviceAssetId, assetFile: file, albumId, isLockedAssets });
+          const result = await fileUploader({
+            deviceAssetId,
+            assetFile: file,
+            albumId,
+            isLockedAssets,
+            skipDuplicateCheck,
+          });
           return { file, ...result };
         }),
       );
@@ -186,13 +191,130 @@ export const fileUploadHandlerWithResults = async ({
   return Promise.all(promises);
 };
 
+export const checkAndUploadMediaBatch = async (
+  items: File[],
+  options: {
+    albumId?: string;
+    isLockedAssets?: boolean;
+    batchSize?: number;
+    onProgress?: (checked: number, total: number) => void;
+  } = {},
+): Promise<FileUploadOutcome[]> => {
+  if (items.length === 0) {
+    return [];
+  }
+
+  if (authManager.isSharedLink) {
+    return fileUploadHandlerWithResults({
+      files: items,
+      albumId: options.albumId,
+      isLockedAssets: options.isLockedAssets,
+      silentUnsupported: true,
+    });
+  }
+
+  const batchSize = options.batchSize ?? 50;
+  const hashQueue = new ExecutorQueue({ concurrency: 4 });
+  let checkedCount = 0;
+
+  const checksums = await Promise.all(
+    items.map((file) =>
+      hashQueue.addTask(async () => {
+        try {
+          return await hashFile(file);
+        } catch (error) {
+          console.error(`Error calculating sha1 file=${file.name})`, error);
+          return undefined;
+        } finally {
+          checkedCount++;
+          options.onProgress?.(checkedCount, items.length);
+        }
+      }),
+    ),
+  );
+
+  const outcomes: Array<FileUploadOutcome | undefined> = Array.from({ length: items.length });
+  const precheckedFiles = new Set<File>();
+  const duplicateAssetIds: string[] = [];
+
+  const hashableEntries = items
+    .map((file, index) => ({ file, index, checksum: checksums[index] }))
+    .filter((entry): entry is { file: File; index: number; checksum: string } => !!entry.checksum);
+
+  for (let start = 0; start < hashableEntries.length; start += batchSize) {
+    const chunk = hashableEntries.slice(start, start + batchSize);
+    const response = await executeMutation(
+      checkBulkUploadMutation,
+      [
+        {
+          assetBulkUploadCheckDto: {
+            assets: chunk.map((entry) => ({ id: String(entry.index), checksum: entry.checksum })),
+          },
+        },
+      ],
+      { onError: (error) => console.error('Error checking bulk upload batch', error) },
+    );
+
+    if (!response) {
+      continue;
+    }
+
+    const resultById = new Map(response.results.map((result) => [result.id, result]));
+    for (const entry of chunk) {
+      const result = resultById.get(String(entry.index));
+      if (!result) {
+        continue;
+      }
+
+      if (result.action === AssetUploadAction.Reject && result.assetId) {
+        outcomes[entry.index] = {
+          file: entry.file,
+          status: 'duplicate',
+          assetId: result.assetId,
+        };
+        duplicateAssetIds.push(result.assetId);
+      } else {
+        precheckedFiles.add(entry.file);
+      }
+    }
+  }
+
+  if (options.albumId && duplicateAssetIds.length > 0) {
+    await executeMutation(() => addAssetsToAlbumsMutation({ notify: false }), {
+      albumIds: [options.albumId],
+      assetIds: duplicateAssetIds,
+    });
+  }
+
+  const pendingEntries = items
+    .map((file, index) => ({ file, index }))
+    .filter((entry) => outcomes[entry.index] === undefined);
+
+  if (pendingEntries.length > 0) {
+    const uploadedOutcomes = await fileUploadHandlerWithResults({
+      files: pendingEntries.map((entry) => entry.file),
+      albumId: options.albumId,
+      isLockedAssets: options.isLockedAssets,
+      silentUnsupported: true,
+      precheckedFiles,
+    });
+
+    for (const [offset, outcome] of uploadedOutcomes.entries()) {
+      outcomes[pendingEntries[offset].index] = outcome;
+    }
+  }
+
+  return outcomes.map((outcome, index) => outcome ?? { file: items[index], status: 'error' });
+};
+
 export const fileUploadHandler = async (params: FileUploadHandlerParams): Promise<string[]> => {
   const results = await fileUploadHandlerWithResults(params);
   return results.map((result) => result.assetId).filter((assetId): assetId is string => !!assetId);
 };
 
 function getDeviceAssetId(asset: File) {
-  return 'web-' + asset.name + '-' + asset.lastModified;
+  const relativeName = asset.webkitRelativePath || asset.name;
+  return `web-${relativeName}-${asset.size}-${asset.lastModified}`;
 }
 
 function hashFile(file: File): Promise<string> {
@@ -224,6 +346,7 @@ type FileUploaderParams = {
   albumId?: string;
   replaceAssetId?: string;
   isLockedAssets?: boolean;
+  skipDuplicateCheck?: boolean;
   // TODO rework the asset uploader and remove this
   deviceAssetId: string;
 };
@@ -234,6 +357,7 @@ async function fileUploader({
   deviceAssetId,
   albumId,
   isLockedAssets = false,
+  skipDuplicateCheck = false,
 }: FileUploaderParams): Promise<{ assetId?: string; status: 'uploaded' | 'duplicate' | 'error' }> {
   const fileCreatedAt = new Date(assetFile.lastModified).toISOString();
   const $t = get(t);
@@ -257,7 +381,7 @@ async function fileUploader({
     }
 
     let responseData: { id: string; status: AssetMediaStatus; isTrashed?: boolean } | undefined;
-    if (!authManager.isSharedLink) {
+    if (!authManager.isSharedLink && !skipDuplicateCheck) {
       uploadAssetsStore.updateItem(deviceAssetId, { message: $t('asset_hashing') });
       await tick();
       const onError = (error: unknown) => console.error(`Error calculating sha1 file=${assetFile.name})`, error);
