@@ -769,7 +769,9 @@ export class AssetRepository {
         qb
           .selectFrom('asset')
           .select(truncatedDate<Date>(options.orderBy).as('timeBucket'))
-          .$if(!!options.isTrashed, (qb) => qb.where('asset.status', '!=', AssetStatus.Deleted))
+          .$if(!!options.isTrashed, (qb) =>
+            qb.where('asset.status', '!=', AssetStatus.Deleted).where('asset.ownerId', '=', asUuid(auth.user.id)),
+          )
           .where('asset.deletedAt', options.isTrashed ? 'is not' : 'is', null)
           .$if(!!options.bbox, (qb) => {
             const bbox = options.bbox!;
@@ -791,21 +793,23 @@ export class AssetRepository {
           )
           .$if(!!options.albumIds?.length, (qb) =>
             qb.where((eb) => {
-              const inSelectedAlbums = eb.exists(
-                eb
-                  .selectFrom('album_asset')
-                  .whereRef('album_asset.assetId', '=', 'asset.id')
-                  .where('album_asset.albumId', '=', anyUuid(options.albumIds!)),
-              );
               const allowedAlbumAsset = eb.and([
                 eb('asset.visibility', 'in', [sql.lit(AssetVisibility.Archive), sql.lit(AssetVisibility.Timeline)]),
-                inSelectedAlbums,
+                eb.exists(
+                  eb
+                    .selectFrom('album_asset')
+                    .whereRef('album_asset.assetId', '=', 'asset.id')
+                    .where('album_asset.albumId', '=', anyUuid(options.albumIds!)),
+                ),
               ]);
               if (options.includeTimeline) {
-                return eb.or([
-                  eb('asset.visibility', '=', options.visibility ?? AssetVisibility.Timeline),
-                  allowedAlbumAsset,
-                ]);
+                const timelineBranch = options.userIds?.length
+                  ? eb.and([
+                      eb('asset.ownerId', '=', anyUuid(options.userIds)),
+                      eb('asset.visibility', '=', options.visibility ?? AssetVisibility.Timeline),
+                    ])
+                  : eb('asset.visibility', '=', options.visibility ?? AssetVisibility.Timeline);
+                return eb.or([timelineBranch, allowedAlbumAsset]);
               }
               return allowedAlbumAsset;
             }),
@@ -823,27 +827,19 @@ export class AssetRepository {
               )
               .where((eb) => eb.or([eb('asset.stackId', 'is', null), eb(eb.table('stack'), 'is not', null)])),
           )
-          .$if(!!options.userIds, (qb) =>
+          .$if(!!options.userIds && (!options.albumIds?.length || !!options.personId), (qb) =>
             qb.where((eb) => {
               const isOwner = eb('asset.ownerId', '=', anyUuid(options.userIds!));
-              if (options.personId) {
-                return eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')]);
-              }
-              if (options.albumIds?.length) {
-                return eb.or([
-                  isOwner,
-                  eb.exists(
-                    eb
-                      .selectFrom('album_asset')
-                      .whereRef('album_asset.assetId', '=', 'asset.id')
-                      .where('album_asset.albumId', '=', anyUuid(options.albumIds!)),
-                  ),
-                ]);
-              }
-              return isOwner;
+              return options.personId ? eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')]) : isOwner;
             }),
           )
-          .$if(options.isFavorite !== undefined, (qb) => qb.where('asset.isFavorite', '=', options.isFavorite!))
+          .$if(options.isFavorite !== undefined, (qb) =>
+            qb.where((eb) =>
+              options.isFavorite
+                ? eb.and([eb('asset.isFavorite', '=', true), eb('asset.ownerId', '=', asUuid(auth.user.id))])
+                : eb.or([eb('asset.isFavorite', '=', false), eb('asset.ownerId', '!=', asUuid(auth.user.id))]),
+            ),
+          )
           .$if(!!options.assetType, (qb) => qb.where('asset.type', '=', options.assetType!))
           .$if(options.isDuplicate !== undefined, (qb) =>
             qb.where('asset.duplicateId', options.isDuplicate ? 'is not' : 'is', null),
@@ -901,6 +897,7 @@ export class AssetRepository {
           ])
           .$if(!isMetadataHidden(auth), (qb) => qb.select(['asset_exif.city', 'asset_exif.country']))
           .$if(!!options.withCoordinates, (qb) => qb.select(['asset_exif.latitude', 'asset_exif.longitude']))
+          .$if(!!options.isTrashed, (qb) => qb.where('asset.ownerId', '=', asUuid(auth.user.id)))
           .where('asset.deletedAt', options.isTrashed ? 'is not' : 'is', null)
           .$if(options.visibility === undefined && !options.albumIds?.length, withDefaultVisibility)
           .$if(!!options.visibility && !options.albumIds?.length, (qb) =>
@@ -908,21 +905,23 @@ export class AssetRepository {
           )
           .$if(!!options.albumIds?.length, (qb) =>
             qb.where((eb) => {
-              const inSelectedAlbums = eb.exists(
-                eb
-                  .selectFrom('album_asset')
-                  .whereRef('album_asset.assetId', '=', 'asset.id')
-                  .where('album_asset.albumId', '=', anyUuid(options.albumIds!)),
-              );
               const allowedAlbumAsset = eb.and([
                 eb('asset.visibility', 'in', [sql.lit(AssetVisibility.Archive), sql.lit(AssetVisibility.Timeline)]),
-                inSelectedAlbums,
+                eb.exists(
+                  eb
+                    .selectFrom('album_asset')
+                    .whereRef('album_asset.assetId', '=', 'asset.id')
+                    .where('album_asset.albumId', '=', anyUuid(options.albumIds!)),
+                ),
               ]);
               if (options.includeTimeline) {
-                return eb.or([
-                  eb('asset.visibility', '=', options.visibility ?? AssetVisibility.Timeline),
-                  allowedAlbumAsset,
-                ]);
+                const timelineBranch = options.userIds?.length
+                  ? eb.and([
+                      eb('asset.ownerId', '=', anyUuid(options.userIds)),
+                      eb('asset.visibility', '=', options.visibility ?? AssetVisibility.Timeline),
+                    ])
+                  : eb('asset.visibility', '=', options.visibility ?? AssetVisibility.Timeline);
+                return eb.or([timelineBranch, allowedAlbumAsset]);
               }
               return allowedAlbumAsset;
             }),
@@ -958,27 +957,19 @@ export class AssetRepository {
             ),
           )
           .$if(!!options.personId, (qb) => hasPeople(qb, [options.personId!]))
-          .$if(!!options.userIds, (qb) =>
+          .$if(!!options.userIds && (!options.albumIds?.length || !!options.personId), (qb) =>
             qb.where((eb) => {
               const isOwner = eb('asset.ownerId', '=', anyUuid(options.userIds!));
-              if (options.personId) {
-                return eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')]);
-              }
-              if (options.albumIds?.length) {
-                return eb.or([
-                  isOwner,
-                  eb.exists(
-                    eb
-                      .selectFrom('album_asset')
-                      .whereRef('album_asset.assetId', '=', 'asset.id')
-                      .where('album_asset.albumId', '=', anyUuid(options.albumIds!)),
-                  ),
-                ]);
-              }
-              return isOwner;
+              return options.personId ? eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')]) : isOwner;
             }),
           )
-          .$if(options.isFavorite !== undefined, (qb) => qb.where('asset.isFavorite', '=', options.isFavorite!))
+          .$if(options.isFavorite !== undefined, (qb) =>
+            qb.where((eb) =>
+              options.isFavorite
+                ? eb.and([eb('asset.isFavorite', '=', true), eb('asset.ownerId', '=', asUuid(auth.user.id))])
+                : eb.or([eb('asset.isFavorite', '=', false), eb('asset.ownerId', '!=', asUuid(auth.user.id))]),
+            ),
+          )
           .$if(options.hasCoordinates !== undefined, (qb) => withCoordinatesFilter(qb, options.hasCoordinates!))
           .$if(!!options.withStacked, (qb) =>
             qb

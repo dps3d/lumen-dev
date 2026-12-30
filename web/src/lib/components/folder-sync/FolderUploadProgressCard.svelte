@@ -2,17 +2,44 @@
   import { folderSyncManager } from '#lib/managers/folder-sync-manager.svelte.ts';
   import { locale } from '#lib/stores/preferences.store.ts';
   import { getByteUnitString } from '#lib/utils/byte-units.ts';
-  import { buildFolderUploadTree } from '#lib/utils/folder-upload-tree.ts';
+  import { buildFolderUploadScaffold, computeFolderTreeFromScaffold } from '#lib/utils/folder-upload-tree.ts';
   import { Icon, IconButton, LoadingSpinner } from '@immich/ui';
   import { mdiCheckCircleOutline, mdiChevronDown, mdiChevronRight, mdiClose, mdiFileTreeOutline } from '@mdi/js';
+  import { untrack } from 'svelte';
   import { t } from 'svelte-i18n';
   import FolderUploadTreeNode from './FolderUploadTreeNode.svelte';
 
   let showTree = $state(true);
 
   const session = $derived(folderSyncManager.uploadSession);
-  const percent = $derived(folderSyncManager.uploadPercent);
-  const tree = $derived(session ? buildFolderUploadTree(session.rootName, session.files) : null);
+  const scaffold = $derived.by(() => {
+    if (!session) {
+      return null;
+    }
+    void session.structureVersion;
+    const rootName = session.rootName;
+    return untrack(() => buildFolderUploadScaffold(rootName, session.files));
+  });
+  const tree = $derived(session && scaffold ? computeFolderTreeFromScaffold(scaffold, session.files) : null);
+  const percent = $derived.by(() => {
+    if (!session || !tree || tree.totalFiles === 0) {
+      return 0;
+    }
+    if (session.phase === 'done') {
+      return 100;
+    }
+    if (session.phase === 'scanning') {
+      return 0;
+    }
+    if (session.phase === 'hashing') {
+      return session.totalToCheck > 0
+        ? Math.min(99, Math.round((session.checkedFiles / session.totalToCheck) * 100))
+        : 0;
+    }
+    return tree.totalBytes > 0
+      ? Math.min(100, Math.round((tree.loadedBytes / tree.totalBytes) * 100))
+      : Math.round((tree.completedFiles / tree.totalFiles) * 100);
+  });
 
   const phaseTitle = $derived.by(() => {
     if (!session) {

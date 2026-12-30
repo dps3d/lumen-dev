@@ -62,6 +62,7 @@ export class AssetMediaService extends BaseService {
   private static readonly AUDIO_PROBE_CACHE_MAX_SIZE = 500;
   private static readonly MAX_CONCURRENT_AUDIO_EXTRACTIONS = 2;
   private static readonly MAX_QUEUED_AUDIO_EXTRACTIONS = 32;
+  private static readonly MAX_BATCHED_AUDIO_TRACKS = 6;
   private activeAudioExtractions = 0;
   private audioExtractionWaiters: Array<() => void> = [];
   private pendingAudioExtractions = new Map<string, Promise<void>>();
@@ -390,25 +391,57 @@ export class AssetMediaService extends BaseService {
 
     const cachedPath = StorageCore.getAudioTrackPath(asset, targetStream.index);
     if (!(await this.storageRepository.checkFileExists(cachedPath))) {
-      let extraction = this.pendingAudioExtractions.get(cachedPath);
+      const canBatchAllStreams =
+        sortedStreams.length > 1 && sortedStreams.length <= AssetMediaService.MAX_BATCHED_AUDIO_TRACKS;
+      const extractionKey = canBatchAllStreams ? `asset:${asset.id}` : cachedPath;
+      let extraction = this.pendingAudioExtractions.get(extractionKey);
       if (!extraction) {
         extraction = this.withAudioExtractionSlot(async () => {
-          if (await this.storageRepository.checkFileExists(cachedPath)) {
+          const candidateStreams = canBatchAllStreams ? sortedStreams : [targetStream];
+          const missingStreams: Array<{ stream: AudioStreamInfo; finalPath: string; tempPath: string }> = [];
+
+          for (const stream of candidateStreams) {
+            const finalPath = StorageCore.getAudioTrackPath(asset, stream.index);
+            if (await this.storageRepository.checkFileExists(finalPath)) {
+              continue;
+            }
+            this.storageCore.ensureFolders(finalPath);
+            missingStreams.push({
+              stream,
+              finalPath,
+              tempPath: `${finalPath}.${this.cryptoRepository.randomUUID()}.tmp.m4a`,
+            });
+          }
+
+          if (missingStreams.length === 0) {
             return;
           }
-          this.storageCore.ensureFolders(cachedPath);
-          const tempPath = `${cachedPath}.${this.cryptoRepository.randomUUID()}.tmp.m4a`;
+
           try {
-            await this.mediaRepository.extractAudioTrack(asset.originalPath, tempPath, targetStream);
-            await this.storageRepository.rename(tempPath, cachedPath);
+            if (missingStreams.length === 1) {
+              await this.mediaRepository.extractAudioTrack(
+                asset.originalPath,
+                missingStreams[0].tempPath,
+                missingStreams[0].stream,
+              );
+            } else {
+              await this.mediaRepository.extractAudioTracks(
+                asset.originalPath,
+                missingStreams.map(({ tempPath, stream }) => ({ output: tempPath, stream })),
+              );
+            }
+
+            for (const item of missingStreams) {
+              await this.storageRepository.rename(item.tempPath, item.finalPath);
+            }
           } catch (error) {
-            await this.storageRepository.unlink(tempPath);
+            await Promise.allSettled(missingStreams.map((item) => this.storageRepository.unlink(item.tempPath)));
             throw error;
           }
         }).finally(() => {
-          this.pendingAudioExtractions.delete(cachedPath);
+          this.pendingAudioExtractions.delete(extractionKey);
         });
-        this.pendingAudioExtractions.set(cachedPath, extraction);
+        this.pendingAudioExtractions.set(extractionKey, extraction);
       }
 
       await extraction;

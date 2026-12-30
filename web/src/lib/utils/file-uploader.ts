@@ -409,27 +409,112 @@ function getDeviceAssetId(asset: File) {
   return `web-${relativeName}-${asset.size}-${asset.lastModified}`;
 }
 
+const HASH_WORKER_POOL_SIZE = 4;
+const HASH_WORKER_IDLE_TIMEOUT_MS = 15_000;
+
+interface PooledHashWorker {
+  worker: Worker;
+  busy: boolean;
+}
+
+const hashWorkerPool: PooledHashWorker[] = [];
+const hashTaskQueue: Array<{
+  file: File;
+  resolve: (checksum: string) => void;
+  reject: (error: Error) => void;
+}> = [];
+let nextHashRequestId = 1;
+let hashPoolIdleTimer: ReturnType<typeof setTimeout> | undefined;
+
+const scheduleHashPoolCleanup = () => {
+  if (hashPoolIdleTimer) {
+    clearTimeout(hashPoolIdleTimer);
+  }
+  if (hashTaskQueue.length > 0 || hashWorkerPool.some((entry) => entry.busy)) {
+    return;
+  }
+  hashPoolIdleTimer = setTimeout(() => {
+    if (hashTaskQueue.length > 0 || hashWorkerPool.some((entry) => entry.busy)) {
+      return;
+    }
+    for (const entry of hashWorkerPool) {
+      entry.worker.terminate();
+    }
+    hashWorkerPool.length = 0;
+  }, HASH_WORKER_IDLE_TIMEOUT_MS);
+};
+
+const pumpHashWorkerPool = () => {
+  while (hashTaskQueue.length > 0) {
+    let slot = hashWorkerPool.find((entry) => !entry.busy);
+    if (!slot && hashWorkerPool.length < HASH_WORKER_POOL_SIZE) {
+      slot = {
+        worker: new Worker(new URL('../workers/hash-file.ts', import.meta.url), { type: 'module' }),
+        busy: false,
+      };
+      hashWorkerPool.push(slot);
+    }
+    if (!slot) {
+      return;
+    }
+
+    const task = hashTaskQueue.shift()!;
+    const activeSlot = slot;
+    const requestId = nextHashRequestId++;
+    activeSlot.busy = true;
+
+    if (hashPoolIdleTimer) {
+      clearTimeout(hashPoolIdleTimer);
+      hashPoolIdleTimer = undefined;
+    }
+
+    const cleanupListeners = () => {
+      activeSlot.worker.removeEventListener('message', onMessage);
+      activeSlot.worker.removeEventListener('error', onError);
+    };
+
+    const finishSlot = (healthy: boolean) => {
+      cleanupListeners();
+      if (healthy) {
+        activeSlot.busy = false;
+      } else {
+        activeSlot.worker.terminate();
+        const idx = hashWorkerPool.indexOf(activeSlot);
+        if (idx !== -1) {
+          hashWorkerPool.splice(idx, 1);
+        }
+      }
+      pumpHashWorkerPool();
+      scheduleHashPoolCleanup();
+    };
+
+    const onMessage = ({ data }: MessageEvent<{ id?: number; result?: string; error?: string }>) => {
+      if (data.id !== undefined && data.id !== requestId) {
+        return;
+      }
+      finishSlot(true);
+      if (data.error) {
+        task.reject(new Error(data.error));
+      } else {
+        task.resolve(data.result!);
+      }
+    };
+
+    const onError = (event: ErrorEvent) => {
+      finishSlot(false);
+      task.reject(new Error(event.message));
+    };
+
+    activeSlot.worker.addEventListener('message', onMessage);
+    activeSlot.worker.addEventListener('error', onError);
+    activeSlot.worker.postMessage({ id: requestId, file: task.file });
+  }
+};
+
 function hashFile(file: File): Promise<string> {
   return new Promise<string>((resolve, reject) => {
-    const worker = new Worker(new URL('../workers/hash-file.ts', import.meta.url), { type: 'module' });
-
-    worker.addEventListener('message', ({ data }: MessageEvent<{ result?: string; error?: string }>) => {
-      worker.terminate();
-
-      if (data.error) {
-        reject(new Error(data.error));
-      } else {
-        resolve(data.result!);
-      }
-    });
-
-    worker.addEventListener('error', (event) => {
-      worker.terminate();
-
-      reject(new Error(event.message));
-    });
-
-    worker.postMessage(file);
+    hashTaskQueue.push({ file, resolve, reject });
+    pumpHashWorkerPool();
   });
 }
 
@@ -512,13 +597,23 @@ async function fileUploader({
 
       uploadAssetsStore.updateItem(deviceAssetId, { message: $t('asset_uploading') });
       onStateChange?.({ status: 'uploading', progress: 0 });
+      let lastReportedPercent = 0;
+      let lastReportedAt = 0;
       const response = await uploadRequest<AssetMediaResponseDto>({
         url: getBaseUrl() + '/assets' + (queryParams ? `?${queryParams}` : ''),
         data: formData,
         onUploadProgress: (event) => {
           uploadAssetsStore.updateProgress(deviceAssetId, event.loaded, event.total);
+          if (!onStateChange) {
+            return;
+          }
           const percent = event.total > 0 ? Math.min(100, Math.round((event.loaded / event.total) * 100)) : 0;
-          onStateChange?.({ status: 'uploading', progress: percent });
+          const now = performance.now();
+          if (percent !== lastReportedPercent && (percent === 100 || now - lastReportedAt >= 80)) {
+            lastReportedPercent = percent;
+            lastReportedAt = now;
+            onStateChange({ status: 'uploading', progress: percent });
+          }
         },
       });
 

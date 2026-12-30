@@ -49,6 +49,14 @@ export class TimelineService extends BaseService {
       requireElevatedPermission(auth);
     }
 
+    if (auth.sharedLink && (dto.isTrashed || dto.isFavorite !== undefined || dto.albumIds?.length)) {
+      throw new BadRequestException('Unsupported timeline filter for shared links');
+    }
+
+    if (dto.isTrashed && (dto.albumId || dto.albumIds?.length)) {
+      throw new BadRequestException('Trash filter cannot be combined with album filters');
+    }
+
     if (dto.albumIds?.length) {
       await this.requireAccess({ auth, permission: Permission.AlbumRead, ids: dto.albumIds });
     }

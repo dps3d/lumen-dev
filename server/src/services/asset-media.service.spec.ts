@@ -1071,18 +1071,16 @@ describe(AssetMediaService.name, () => {
 
     it('should extract and atomically rename audio track when not cached', async () => {
       const asset = AssetFactory.create({ type: AssetType.Video, originalPath: '/original/gameplay.mp4' });
-      const stream = { index: 2, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 };
+      const stream1 = { index: 1, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 };
+      const stream2 = { index: 2, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 };
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
       mocks.asset.getById.mockResolvedValue(asset);
       mocks.media.probe.mockResolvedValue({
         format: { duration: 10, bitrate: 5000, isFragmented: false },
         videoStreams: [],
-        audioStreams: [
-          { index: 1, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 },
-          stream,
-        ],
+        audioStreams: [stream1, stream2],
       });
-      mocks.storage.checkFileExists.mockResolvedValue(false);
+      mocks.storage.checkFileExists.mockImplementation((path) => Promise.resolve(path.endsWith('stream-1.m4a')));
       mocks.crypto.randomUUID.mockReturnValue('temp-uuid');
       mocks.media.extractAudioTrack.mockResolvedValue();
       mocks.storage.rename.mockResolvedValue();
@@ -1093,13 +1091,43 @@ describe(AssetMediaService.name, () => {
       expect(mocks.media.extractAudioTrack).toHaveBeenCalledWith(
         asset.originalPath,
         expect.stringContaining('stream-2.m4a.temp-uuid.tmp.m4a'),
-        stream,
+        stream2,
       );
       expect(mocks.storage.rename).toHaveBeenCalledWith(
         expect.stringContaining('stream-2.m4a.temp-uuid.tmp.m4a'),
         expect.stringContaining(`${asset.id}-audio/stream-2.m4a`),
       );
       expect(response.path).toContain(`${asset.id}-audio/stream-2.m4a`);
+    });
+
+    it('should extract all uncached tracks of a multi-track video in a single ffmpeg pass', async () => {
+      const asset = AssetFactory.create({ type: AssetType.Video, originalPath: '/original/gameplay.mp4' });
+      const stream1 = { index: 1, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 };
+      const stream2 = { index: 2, codecName: 'aac', profile: null, bitrate: 192_000, channels: 1 };
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValue(asset);
+      mocks.media.probe.mockResolvedValue({
+        format: { duration: 10, bitrate: 5000, isFragmented: false },
+        videoStreams: [],
+        audioStreams: [stream1, stream2],
+      });
+      mocks.storage.checkFileExists.mockResolvedValue(false);
+      mocks.crypto.randomUUID.mockReturnValueOnce('uuid-1').mockReturnValueOnce('uuid-2');
+      mocks.media.extractAudioTracks.mockResolvedValue();
+      mocks.storage.rename.mockResolvedValue();
+
+      const [res0, res1] = await Promise.all([
+        sut.streamVideoAudioTrack(authStub.admin, asset.id, 0),
+        sut.streamVideoAudioTrack(authStub.admin, asset.id, 1),
+      ]);
+
+      expect(mocks.media.extractAudioTracks).toHaveBeenCalledTimes(1);
+      expect(mocks.media.extractAudioTracks).toHaveBeenCalledWith(asset.originalPath, [
+        { output: expect.stringContaining('stream-1.m4a.uuid-1.tmp.m4a'), stream: stream1 },
+        { output: expect.stringContaining('stream-2.m4a.uuid-2.tmp.m4a'), stream: stream2 },
+      ]);
+      expect(res0.path).toContain('stream-1.m4a');
+      expect(res1.path).toContain('stream-2.m4a');
     });
 
     it('should remove temp file when extraction fails', async () => {
@@ -1167,18 +1195,15 @@ describe(AssetMediaService.name, () => {
     });
 
     it('should cap concurrent audio extractions to prevent resource exhaustion', async () => {
-      const asset = AssetFactory.create({ type: AssetType.Video, originalPath: '/original/gameplay.mp4' });
-      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
-      mocks.asset.getById.mockResolvedValue(asset);
+      const assets = [0, 1, 2, 3].map((i) =>
+        AssetFactory.create({ type: AssetType.Video, originalPath: `/original/gameplay-${i}.mp4` }),
+      );
+      mocks.access.asset.checkOwnerAccess.mockImplementation((_userId, ids) => Promise.resolve(new Set(ids)));
+      mocks.asset.getById.mockImplementation((id) => Promise.resolve(assets.find((item) => item.id === id) as any));
       mocks.media.probe.mockResolvedValue({
         format: { duration: 10, bitrate: 5000, isFragmented: false },
         videoStreams: [],
-        audioStreams: [
-          { index: 1, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 },
-          { index: 2, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 },
-          { index: 3, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 },
-          { index: 4, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 },
-        ],
+        audioStreams: [{ index: 1, codecName: 'aac', profile: null, bitrate: 192_000, channels: 2 }],
       });
       mocks.storage.checkFileExists.mockResolvedValue(false);
       mocks.crypto.randomUUID.mockReturnValue('temp-uuid');
@@ -1196,7 +1221,7 @@ describe(AssetMediaService.name, () => {
         activeCount--;
       });
 
-      const pendingCalls = [0, 1, 2, 3].map((trackIndex) => sut.streamVideoAudioTrack(authStub.admin, asset.id, trackIndex));
+      const pendingCalls = assets.map((item) => sut.streamVideoAudioTrack(authStub.admin, item.id, 0));
 
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(peakCount).toBe(2);

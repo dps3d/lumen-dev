@@ -522,6 +522,7 @@ export interface SystemMetadata extends Record<SystemMetadataKey, Record<string,
   [SystemMetadataKey.MemoriesState]: MemoriesState;
   [SystemMetadataKey.IntegrityChecksumCheckpoint]: { date?: string };
   [SystemMetadataKey.LumenAutoAlbums]: Record<string, Record<string, string>>;
+  [SystemMetadataKey.LumenAutoAlbumsVersion]: { version: number };
 }
 
 export type UserPreferences = {

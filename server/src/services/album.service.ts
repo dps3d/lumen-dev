@@ -35,6 +35,8 @@ import {
 import { findOrFail } from 'src/utils/misc.js';
 import { getPreferences } from 'src/utils/preferences.js';
 
+const LUMEN_AUTO_ALBUMS_SCHEMA_VERSION = 2;
+
 const getUserIds = (album: { albumUsers: { user: { id: string } }[] }) => album.albumUsers.map(({ user }) => user.id);
 
 const mapAlbumMetadata = (metadata?: AlbumAssetCount) => ({
@@ -96,13 +98,13 @@ export class AlbumService extends BaseService {
     const hasSharedUsers = album.albumUsers && album.albumUsers.length > 1;
     const hasSharedLink = album.sharedLinks && album.sharedLinks.length > 0;
     const isShared = hasSharedUsers || hasSharedLink;
-    const autoAlbumCategories = await this.getOwnerAutoAlbumCategories(auth.user.id);
+    const autoAlbumCategories = auth.sharedLink ? undefined : await this.getOwnerAutoAlbumCategories(auth.user.id);
 
     return {
       ...(await this.mapWithMetadata(album, auth)),
       contributorCounts:
         isShared && !auth.sharedLink ? await this.albumRepository.getContributorCounts(album.id) : undefined,
-      lumenCategory: autoAlbumCategories.get(album.id),
+      lumenCategory: autoAlbumCategories?.get(album.id),
     };
   }
 
@@ -403,7 +405,6 @@ export class AlbumService extends BaseService {
   }
 
   private autoAlbumLocks = new Map<string, Promise<MapAlbumDto>>();
-  private autoAlbumMapWriteLock: Promise<void> = Promise.resolve();
 
   private async getOwnerAutoAlbumCategories(ownerId: string): Promise<Map<string, LumenAutoAlbumCategory>> {
     const map = await this.systemMetadataRepository.get(SystemMetadataKey.LumenAutoAlbums);
@@ -428,16 +429,7 @@ export class AlbumService extends BaseService {
   }
 
   private async saveMappedAutoAlbumId(ownerId: string, key: string, albumId: string): Promise<void> {
-    const next = this.autoAlbumMapWriteLock.then(async () => {
-      const current = (await this.systemMetadataRepository.get(SystemMetadataKey.LumenAutoAlbums)) ?? {};
-      const userMap = { ...current[ownerId], [key]: albumId };
-      await this.systemMetadataRepository.set(SystemMetadataKey.LumenAutoAlbums, {
-        ...current,
-        [ownerId]: userMap,
-      });
-    });
-    this.autoAlbumMapWriteLock = next.catch(() => {});
-    await next;
+    await this.systemMetadataRepository.upsertNestedValue(SystemMetadataKey.LumenAutoAlbums, ownerId, key, albumId);
   }
 
   @OnEvent({ name: 'AppBootstrap', workers: [ImmichWorker.Microservices] })
@@ -445,6 +437,17 @@ export class AlbumService extends BaseService {
     void this.syncExistingAutoAlbums().catch((error) => {
       this.logger.warn(`Lumen auto-album bootstrap sync failed: ${error}`);
     });
+  }
+
+  @OnEvent({ name: 'LumenUploadContextUpdated' })
+  async onLumenUploadContextUpdated({ assetIds }: ArgOf<'LumenUploadContextUpdated'>) {
+    for (const assetId of assetIds) {
+      try {
+        await this.autoCategorizeAsset(assetId, true);
+      } catch (error) {
+        this.logger.warn(`Lumen upload context categorization failed for asset ${assetId}: ${error}`);
+      }
+    }
   }
 
   @OnEvent({ name: 'AssetMetadataExtracted', workers: [ImmichWorker.Microservices] })
@@ -461,13 +464,29 @@ export class AlbumService extends BaseService {
   }
 
   private async syncExistingAutoAlbums(): Promise<void> {
+    const state = await this.systemMetadataRepository.get(SystemMetadataKey.LumenAutoAlbumsVersion);
+    if (state?.version === LUMEN_AUTO_ALBUMS_SCHEMA_VERSION) {
+      return;
+    }
+
+    const cachedAutoAlbums = (await this.systemMetadataRepository.get(SystemMetadataKey.LumenAutoAlbums)) ?? {};
+    const cachedOwnedAlbums = new Map<string, MapAlbumDto[]>();
+    const syncCache = {
+      autoAlbums: cachedAutoAlbums,
+      ownedAlbums: cachedOwnedAlbums,
+    };
+
     const affectedUsers = new Set<string>();
     for await (const row of this.assetJobRepository.streamForMetadataExtraction(true)) {
-      const ownerChanged = await this.autoCategorizeAsset(row.id, false);
+      const ownerChanged = await this.autoCategorizeAsset(row.id, false, syncCache);
       if (ownerChanged) {
         affectedUsers.add(ownerChanged);
       }
     }
+
+    await this.systemMetadataRepository.set(SystemMetadataKey.LumenAutoAlbumsVersion, {
+      version: LUMEN_AUTO_ALBUMS_SCHEMA_VERSION,
+    });
 
     if (affectedUsers.size === 0) {
       return;
@@ -484,6 +503,10 @@ export class AlbumService extends BaseService {
     ownerId: string,
     target: LumenAutoAlbumTarget,
     initialAssetId: string,
+    syncCache?: {
+      autoAlbums: Record<string, Record<string, string>>;
+      ownedAlbums: Map<string, MapAlbumDto[]>;
+    },
   ): Promise<MapAlbumDto> {
     const lockKey = `${ownerId}:${target.key}`;
     const pending = this.autoAlbumLocks.get(lockKey);
@@ -492,8 +515,15 @@ export class AlbumService extends BaseService {
     }
 
     const task = (async () => {
-      const ownedAlbums = await this.albumRepository.getAll(ownerId, { isOwned: true });
-      const mappedAlbumId = await this.getMappedAutoAlbumId(ownerId, target.key);
+      let ownedAlbums = syncCache?.ownedAlbums.get(ownerId);
+      if (!ownedAlbums) {
+        ownedAlbums = await this.albumRepository.getAll(ownerId, { isOwned: true });
+        syncCache?.ownedAlbums.set(ownerId, ownedAlbums);
+      }
+
+      const mappedAlbumId = syncCache
+        ? syncCache.autoAlbums[ownerId]?.[target.key]
+        : await this.getMappedAutoAlbumId(ownerId, target.key);
       if (mappedAlbumId) {
         const byId = ownedAlbums.find((album) => album.id === mappedAlbumId);
         if (byId) {
@@ -505,6 +535,9 @@ export class AlbumService extends BaseService {
       const existing = ownedAlbums.find((album) => album.albumName.trim().toLowerCase() === normalizedTarget);
       if (existing) {
         await this.saveMappedAutoAlbumId(ownerId, target.key, existing.id);
+        if (syncCache) {
+          syncCache.autoAlbums[ownerId] = { ...syncCache.autoAlbums[ownerId], [target.key]: existing.id };
+        }
         return existing;
       }
 
@@ -520,6 +553,10 @@ export class AlbumService extends BaseService {
         ownerId,
       );
       await this.saveMappedAutoAlbumId(ownerId, target.key, created.id);
+      if (syncCache) {
+        syncCache.autoAlbums[ownerId] = { ...syncCache.autoAlbums[ownerId], [target.key]: created.id };
+        ownedAlbums.push(created);
+      }
       return created;
     })();
 
@@ -531,7 +568,14 @@ export class AlbumService extends BaseService {
     }
   }
 
-  private async autoCategorizeAsset(assetId: string, notifyRealtime: boolean): Promise<string | null> {
+  private async autoCategorizeAsset(
+    assetId: string,
+    notifyRealtime: boolean,
+    syncCache?: {
+      autoAlbums: Record<string, Record<string, string>>;
+      ownedAlbums: Map<string, MapAlbumDto[]>;
+    },
+  ): Promise<string | null> {
     const asset = await this.assetRepository.getById(assetId, { exifInfo: true });
     if (!asset || asset.deletedAt || asset.visibility === AssetVisibility.Locked) {
       return null;
@@ -562,7 +606,7 @@ export class AlbumService extends BaseService {
       if (target.key.startsWith(LUMEN_CLIP_GAME_KEY_PREFIX)) {
         hasSpecificClipGameAlbum = true;
       }
-      const album = await this.ensureOwnedAutoAlbum(asset.ownerId, target, asset.id);
+      const album = await this.ensureOwnedAutoAlbum(asset.ownerId, target, asset.id, syncCache);
       const existingIds = await this.albumRepository.getAssetIds(album.id, [asset.id]);
       if (existingIds.has(asset.id)) {
         continue;
@@ -585,7 +629,9 @@ export class AlbumService extends BaseService {
     }
 
     if (hasSpecificClipGameAlbum) {
-      const genericClipsAlbumId = await this.getMappedAutoAlbumId(asset.ownerId, LUMEN_CLIPS_ALBUM_KEY);
+      const genericClipsAlbumId = syncCache
+        ? syncCache.autoAlbums[asset.ownerId]?.[LUMEN_CLIPS_ALBUM_KEY]
+        : await this.getMappedAutoAlbumId(asset.ownerId, LUMEN_CLIPS_ALBUM_KEY);
       if (genericClipsAlbumId) {
         const inGenericClips = await this.albumRepository.getAssetIds(genericClipsAlbumId, [asset.id]);
         if (inGenericClips.has(asset.id)) {

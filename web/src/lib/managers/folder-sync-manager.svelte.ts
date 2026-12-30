@@ -59,6 +59,7 @@ export type FolderUploadPhase = 'scanning' | 'hashing' | 'uploading' | 'done';
 export interface FolderUploadSession {
   rootName: string;
   phase: FolderUploadPhase;
+  structureVersion: number;
   checkedFiles: number;
   totalToCheck: number;
   files: FolderUploadFileItem[];
@@ -586,6 +587,7 @@ class FolderSyncManager {
     this.uploadSession = {
       rootName,
       phase: 'hashing',
+      structureVersion: 1,
       checkedFiles: 0,
       totalToCheck: mediaFiles.length,
       files: sessionFiles,
@@ -636,25 +638,44 @@ class FolderSyncManager {
     this.uploadSession = {
       rootName: record.name,
       phase: 'scanning',
+      structureVersion: 0,
       checkedFiles: 0,
       totalToCheck: 0,
       files: [],
     };
 
     const extensions = uploadManager.getExtensions();
+    const discoveredBuffer: FolderUploadFileItem[] = [];
+    let lastFlushTime = performance.now();
+
+    const flushDiscoveredBuffer = () => {
+      if (!this.uploadSession || discoveredBuffer.length === 0) {
+        return;
+      }
+      this.uploadSession.files.push(...discoveredBuffer);
+      this.uploadSession.structureVersion++;
+      discoveredBuffer.length = 0;
+      lastFlushTime = performance.now();
+    };
+
     const discovered = await collectMediaFiles(record.handle, extensions, '', (item) => {
       if (!this.uploadSession) {
         return;
       }
-      this.uploadSession.files.push({
-        id: `${this.uploadSession.files.length}-${item.relativePath}`,
+      const nextIndex = this.uploadSession.files.length + discoveredBuffer.length;
+      discoveredBuffer.push({
+        id: `${nextIndex}-${item.relativePath}`,
         relativePath: item.relativePath,
         fileName: item.file.name,
         size: item.file.size,
         status: 'pending',
         progress: 0,
       });
+      if (performance.now() - lastFlushTime >= 100) {
+        flushDiscoveredBuffer();
+      }
     });
+    flushDiscoveredBuffer();
 
     const cachedFiles = await getSyncedFilesByFolder(record.id);
     const pending: Array<{ file: File; relativePath: string }> = [];

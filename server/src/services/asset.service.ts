@@ -452,6 +452,19 @@ export class AssetService extends BaseService {
     return ocr.map((item) => transformOcrBoundingBox(item, asset.edits, dimensions));
   }
 
+  private validateLumenUploadContext(value: Record<string, unknown>) {
+    const keys = Object.keys(value);
+    const folderName = value.folderName;
+    if (
+      keys.length !== 1 ||
+      typeof folderName !== 'string' ||
+      folderName.trim().length === 0 ||
+      folderName.length > 100
+    ) {
+      throw new BadRequestException('Invalid lumen-upload-context metadata payload');
+    }
+  }
+
   async upsertBulkMetadata(auth: AuthDto, dto: AssetMetadataBulkUpsertDto): Promise<AssetMetadataBulkResponseDto[]> {
     await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: dto.items.map((item) => item.assetId) });
 
@@ -462,6 +475,10 @@ export class AssetService extends BaseService {
         throw new BadRequestException(`Duplicate items are not allowed: "${key}"`);
       }
 
+      if (item.key === LUMEN_UPLOAD_CONTEXT_METADATA_KEY) {
+        this.validateLumenUploadContext(item.value);
+      }
+
       uniqueKeys.add(key);
     }
 
@@ -470,9 +487,10 @@ export class AssetService extends BaseService {
       ...new Set(dto.items.filter((item) => item.key === LUMEN_UPLOAD_CONTEXT_METADATA_KEY).map((item) => item.assetId)),
     ];
     if (contextAssetIds.length > 0) {
-      await this.jobRepository.queueAll(
-        contextAssetIds.map((id) => ({ name: JobName.AssetExtractMetadata, data: { id, source: 'upload' } })),
-      );
+      await this.eventRepository.emit('LumenUploadContextUpdated', {
+        assetIds: contextAssetIds,
+        userId: auth.user.id,
+      });
     }
     return updated;
   }
@@ -481,9 +499,13 @@ export class AssetService extends BaseService {
     await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [id] });
 
     const uniqueKeys = new Set<string>();
-    for (const { key } of dto.items) {
+    for (const { key, value } of dto.items) {
       if (uniqueKeys.has(key)) {
         throw new BadRequestException(`Duplicate items are not allowed: "${key}"`);
+      }
+
+      if (key === LUMEN_UPLOAD_CONTEXT_METADATA_KEY) {
+        this.validateLumenUploadContext(value);
       }
 
       uniqueKeys.add(key);
@@ -491,7 +513,10 @@ export class AssetService extends BaseService {
 
     const updated = await this.assetRepository.upsertMetadata(id, dto.items);
     if (dto.items.some((item) => item.key === LUMEN_UPLOAD_CONTEXT_METADATA_KEY)) {
-      await this.jobRepository.queue({ name: JobName.AssetExtractMetadata, data: { id, source: 'upload' } });
+      await this.eventRepository.emit('LumenUploadContextUpdated', {
+        assetIds: [id],
+        userId: auth.user.id,
+      });
     }
     return updated;
   }

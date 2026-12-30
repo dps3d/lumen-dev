@@ -90,6 +90,28 @@ describe(TimelineService.name, () => {
         authStub.admin,
       );
     });
+
+    it('should reject albumIds or isTrashed on shared links and reject isTrashed with albumIds', async () => {
+      await expect(
+        sut.getTimeBuckets(authStub.adminSharedLink, {
+          albumIds: ['album-1'],
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        sut.getTimeBuckets(authStub.adminSharedLink, {
+          albumId: 'album-1',
+          isTrashed: true,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        sut.getTimeBuckets(authStub.admin, {
+          albumIds: ['album-1'],
+          isTrashed: true,
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
   });
 
   describe('getTimeBucket', () => {

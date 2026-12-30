@@ -9,6 +9,8 @@ const TimeBucketQueryBaseSchema = z
     userId: z.uuidv4().optional().describe('Filter assets by specific user ID'),
     albumId: z.uuidv4().optional().describe('Filter assets belonging to a specific album'),
     albumIds: queryParamArray(z.uuidv4())
+      .pipe(z.array(z.uuidv4()).max(200))
+      .transform((ids) => [...new Set(ids)])
       .optional()
       .describe('Filter or include assets belonging to any of the specified album IDs'),
     includeTimeline: stringToBool

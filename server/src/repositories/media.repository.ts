@@ -380,12 +380,12 @@ export class MediaRepository {
     return Buffer.concat(chunks);
   }
 
-  extractAudioTrack(input: string, output: string, stream: { index: number; channels?: number | null }): Promise<void> {
+  private buildAudioExtractOutputOptions(stream: { index: number; channels?: number | null }): string[] {
     if (!Number.isSafeInteger(stream.index) || stream.index < 0) {
-      return Promise.reject(new TypeError('Invalid audio stream index'));
+      throw new TypeError('Invalid audio stream index');
     }
 
-    const outputOptions = [
+    return [
       '-vn',
       '-sn',
       '-dn',
@@ -401,12 +401,59 @@ export class MediaRepository {
       '-movflags',
       '+faststart',
     ];
+  }
+
+  extractAudioTrack(input: string, output: string, stream: { index: number; channels?: number | null }): Promise<void> {
+    let outputOptions: string[];
+    try {
+      outputOptions = this.buildAudioExtractOutputOptions(stream);
+    } catch (error) {
+      return Promise.reject(error);
+    }
 
     return this.transcode(input, output, {
       inputOptions: [],
       outputOptions,
       twoPass: false,
       progress: { frameCount: 0, percentInterval: 10 },
+    });
+  }
+
+  extractAudioTracks(
+    input: string,
+    targets: Array<{ output: string; stream: { index: number; channels?: number | null } }>,
+  ): Promise<void> {
+    if (targets.length === 0) {
+      return Promise.resolve();
+    }
+    if (targets.length === 1) {
+      return this.extractAudioTrack(input, targets[0].output, targets[0].stream);
+    }
+
+    let prepared: Array<{ output: string; outputOptions: string[] }>;
+    try {
+      prepared = targets.map(({ output, stream }) => ({
+        output,
+        outputOptions: this.buildAudioExtractOutputOptions(stream),
+      }));
+    } catch (error) {
+      return Promise.reject(error);
+    }
+
+    return new Promise((resolve, reject) => {
+      const ffmpegCall = ffmpeg(input, { niceness: 10 })
+        .on('start', (command: string) => this.logger.debug(command))
+        .on('error', (error, _, stderr) => {
+          this.logger.error(stderr || error);
+          reject(error);
+        })
+        .on('end', () => resolve());
+
+      for (const target of prepared) {
+        ffmpegCall.output(target.output).outputOptions(target.outputOptions);
+      }
+
+      ffmpegCall.run();
     });
   }
 

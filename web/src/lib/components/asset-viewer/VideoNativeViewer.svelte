@@ -57,7 +57,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { useSwipe, type SwipeCustomEvent } from 'svelte-gestures';
   import { t } from 'svelte-i18n';
-  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+  import { SvelteMap } from 'svelte/reactivity';
   import { fade } from 'svelte/transition';
   import './immich-time-range';
 
@@ -126,7 +126,7 @@
     HTMLMediaElement,
     { context: AudioContext; source: MediaElementAudioSourceNode; gain: GainNode }
   >();
-  const createdAudioContexts = new SvelteSet<AudioContext>();
+  let sharedAudioContext: AudioContext | undefined;
 
   const auxiliaryTrackIndices = $derived(audioTracks.length <= 1 ? [] : activeTrackIndices);
 
@@ -462,14 +462,14 @@
 
     if (!videoNode) {
       try {
-        const context = new AudioContext();
+        sharedAudioContext ??= new AudioContext();
+        const context = sharedAudioContext;
         const source = context.createMediaElementSource(rawVideo);
         const gain = context.createGain();
         source.connect(gain);
         gain.connect(context.destination);
         videoNode = { context, source, gain };
         videoAudioNodes.set(rawVideo, videoNode);
-        createdAudioContexts.add(context);
       } catch {
         videoNode = undefined;
       }
@@ -477,6 +477,9 @@
 
     if (videoNode) {
       videoNode.gain.gain.value = 0;
+      if (videoNode.context.state === 'suspended' && !rawVideo.paused) {
+        void videoNode.context.resume().catch(() => {});
+      }
     }
 
     untrack(() => {
@@ -500,6 +503,10 @@
     });
 
     const onPlay = () => {
+      const node = videoAudioNodes.get(rawVideo);
+      if (node && node.context.state === 'suspended') {
+        void node.context.resume().catch(() => {});
+      }
       for (const trackIndex of activeAux) {
         const audio = getOrCreateAuxiliaryAudio(trackIndex, rawVideo);
         applyAuxiliaryAudioState(audio, rawVideo, trackIndex);
@@ -595,10 +602,10 @@
 
   onDestroy(() => {
     disposeAuxiliaryAudioElements();
-    for (const context of createdAudioContexts) {
-      void context.close().catch(() => {});
+    if (sharedAudioContext) {
+      void sharedAudioContext.close().catch(() => {});
+      sharedAudioContext = undefined;
     }
-    createdAudioContexts.clear();
     if (videoPlayer) {
       videoPlayer.src = '';
     }

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { Insertable, Kysely } from 'kysely';
+import { sql, type Insertable, type Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { readFile } from 'node:fs/promises';
 import { GenerateSql } from 'src/decorators.js';
@@ -32,6 +32,29 @@ export class SystemMetadataRepository {
       .insertInto('system_metadata')
       .values({ key, value } as Upsert)
       .onConflict((oc) => oc.columns(['key']).doUpdateSet({ value } as Upsert))
+      .execute();
+  }
+
+  async upsertNestedValue(
+    key: keyof SystemMetadata,
+    namespace: string,
+    entryKey: string,
+    entryValue: string,
+  ): Promise<void> {
+    const initialValue = { [namespace]: { [entryKey]: entryValue } };
+    await this.db
+      .insertInto('system_metadata')
+      .values({ key, value: initialValue } as Upsert)
+      .onConflict((oc) =>
+        oc.columns(['key']).doUpdateSet({
+          value: sql`jsonb_set(
+            coalesce(system_metadata.value, '{}'::jsonb),
+            ARRAY[${namespace}::text],
+            coalesce(system_metadata.value -> ${namespace}::text, '{}'::jsonb) || jsonb_build_object(${entryKey}::text, ${entryValue}::text),
+            true
+          )` as any,
+        }),
+      )
       .execute();
   }
 
