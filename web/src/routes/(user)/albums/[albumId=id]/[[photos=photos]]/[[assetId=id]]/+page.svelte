@@ -44,6 +44,7 @@
   import { getGlobalActions } from '#lib/services/app.service.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
   import { SlideshowNavigation, SlideshowState, slideshowStore } from '#lib/stores/slideshow.store.ts';
+  import { PERSISTENT_SHELL_CONTEXT, userLayoutStore } from '#lib/stores/user-layout.svelte.ts';
   import { handlePromiseError } from '#lib/utils.ts';
   import { delay } from '#lib/utils/asset-utils.ts';
   import { isAlbumsRoute, navigate, type AssetGridRouteSearchParams } from '#lib/utils/navigation.ts';
@@ -62,6 +63,7 @@
     mdiPresentationPlay,
   } from '@mdi/js';
   import { type MutationMeta } from '@tanstack/svelte-query';
+  import { getContext } from 'svelte';
   import { t } from 'svelte-i18n';
   import { fly } from 'svelte/transition';
   import { goto, onNavigate } from '$app/navigation';
@@ -278,6 +280,21 @@
   const Actions = $derived(getAlbumActions($t, album));
   const { AddAssets, Upload } = $derived(getAlbumAssetsActions($t, album, timelineMultiSelectManager.assets));
 
+  const getHasPersistentShell = getContext<(() => boolean) | undefined>(PERSISTENT_SHELL_CONTEXT);
+  const usePersistentShell = $derived(getHasPersistentShell?.() ?? false);
+  const hideMainNavbar = $derived(assetMultiSelectManager.selectionActive || viewMode !== AlbumPageViewMode.VIEW);
+
+  $effect(() => {
+    if (!usePersistentShell) {
+      return;
+    }
+
+    userLayoutStore.hideNavbar = hideMainNavbar;
+    return () => {
+      userLayoutStore.hideNavbar = false;
+    };
+  });
+
   const Close = $derived({
     title: $t('go_back'),
     icon: mdiArrowLeft,
@@ -295,9 +312,106 @@
 
 <CommandPaletteDefaultProvider name={$t('album')} actions={[AddAssets, Upload, Close, ...Object.values(Actions)]} />
 
-<div class="flex overflow-hidden" {@attach scrollMemoryClearer({ routeStartsWith: Route.albums() })}>
-  <div class="relative w-full shrink">
-    <main class="relative h-dvh overflow-hidden px-2 pt-(--navbar-height) max-md:pt-(--navbar-height-md) md:px-6">
+<div
+  class="flex overflow-hidden {usePersistentShell ? 'h-full' : 'h-dvh'}"
+  {@attach scrollMemoryClearer({ routeStartsWith: Route.albums() })}
+>
+  <div class="relative flex size-full shrink flex-col">
+    {#if viewMode === AlbumPageViewMode.VIEW && !assetMultiSelectManager.selectionActive}
+      <div
+        class="lumen-page-subheader flex h-14 shrink-0 items-center justify-between gap-2 border-b px-3 sm:px-5"
+        data-testid="album-toolbar"
+      >
+        <div class="flex min-w-0 items-center gap-2">
+          <IconButton
+            icon={mdiArrowLeft}
+            shape="round"
+            variant="ghost"
+            color="secondary"
+            aria-label={$t('go_back')}
+            onclick={() => goto(Route.albums())}
+          />
+          <span class="truncate text-sm font-medium text-immich-fg dark:text-immich-dark-fg">
+            {album.albumName}
+          </span>
+        </div>
+
+        <div class="flex shrink-0 items-center gap-1">
+          <ActionButton action={Cast} />
+
+          {#if isEditor}
+            <IconButton
+              variant="ghost"
+              shape="round"
+              color="secondary"
+              aria-label={$t('add_photos')}
+              onclick={async () => {
+                timelineManager.suspendTransitions = true;
+                viewMode = AlbumPageViewMode.SELECT_ASSETS;
+                oldAt = { at: assetViewerManager.gridScrollTarget?.at };
+                await navigate(
+                  { targetRoute: 'current', assetId: null, assetGridRouteSearchParams: { at: null } },
+                  { replace: true },
+                );
+              }}
+              icon={mdiImagePlusOutline}
+            />
+          {/if}
+
+          <ActionButton action={Actions.Share} />
+
+          {#if config.map.enabled}
+            <AlbumMap {album} />
+          {/if}
+
+          {#if album.assetCount > 0}
+            <IconButton
+              shape="round"
+              variant="ghost"
+              color="secondary"
+              aria-label={$t('slideshow')}
+              onclick={handleStartSlideshow}
+              icon={mdiPresentationPlay}
+            />
+          {/if}
+          <ActionButton action={Actions.Download} />
+
+          {#if isOwned || album.albumUsers.length > 1}
+            <ButtonContextMenu
+              icon={mdiDotsVertical}
+              title={$t('album_options')}
+              color="secondary"
+              offset={{ x: 175, y: 25 }}
+            >
+              {#if containsEditors}
+                <MenuOption
+                  icon={showAlbumUsers ? mdiAccountEye : mdiAccountEyeOutline}
+                  text={showAlbumUsers ? $t('hide_asset_owners') : $t('view_asset_owners')}
+                  onClick={() => timelineManager.toggleShowAssetOwners()}
+                />
+              {/if}
+              <ActionMenuItem action={Actions.Options} />
+              {#if isOwned && album.assetCount > 0}
+                <MenuOption
+                  icon={mdiImageOutline}
+                  text={$t('select_album_cover')}
+                  onClick={() => (viewMode = AlbumPageViewMode.SELECT_THUMBNAIL)}
+                />
+              {/if}
+
+              <ActionMenuItem action={Actions.Delete} />
+              <ActionMenuItem action={Actions.Leave} />
+            </ButtonContextMenu>
+          {/if}
+        </div>
+      </div>
+    {/if}
+
+    <main
+      class="relative min-h-0 flex-1 overflow-hidden px-2 md:px-6 {hideMainNavbar
+        ? 'pt-(--navbar-height) max-md:pt-(--navbar-height-md)'
+        : ''}"
+    >
       <Timeline
         enableRouting={viewMode === AlbumPageViewMode.SELECT_ASSETS ? false : true}
         {album}
@@ -316,7 +430,7 @@
         {#if viewMode !== AlbumPageViewMode.SELECT_ASSETS}
           {#if viewMode !== AlbumPageViewMode.SELECT_THUMBNAIL}
             <!-- ALBUM TITLE -->
-            <section class="pt-8 md:pt-24">
+            <section class="pt-6 md:pt-8">
               <AlbumTitle id={album.id} albumName={album.albumName} {isEditor} />
 
               {#if album.assetCount > 0}
@@ -438,104 +552,35 @@
         </ButtonContextMenu>
       </AssetSelectControlBar>
     {:else}
-      {#if viewMode === AlbumPageViewMode.VIEW}
-        <ControlAppBar backIcon={mdiArrowLeft} onClose={() => goto(Route.albums())}>
-          {#snippet trailing()}
-            <ActionButton action={Cast} />
-
-            {#if isEditor}
-              <IconButton
-                variant="ghost"
-                shape="round"
-                color="secondary"
-                aria-label={$t('add_photos')}
-                onclick={async () => {
-                  timelineManager.suspendTransitions = true;
-                  viewMode = AlbumPageViewMode.SELECT_ASSETS;
-                  oldAt = { at: assetViewerManager.gridScrollTarget?.at };
-                  await navigate(
-                    { targetRoute: 'current', assetId: null, assetGridRouteSearchParams: { at: null } },
-                    { replace: true },
-                  );
-                }}
-                icon={mdiImagePlusOutline}
-              />
-            {/if}
-
-            <ActionButton action={Actions.Share} />
-
-            {#if config.map.enabled}
-              <AlbumMap {album} />
-            {/if}
-
-            {#if album.assetCount > 0}
-              <IconButton
-                shape="round"
-                variant="ghost"
-                color="secondary"
-                aria-label={$t('slideshow')}
-                onclick={handleStartSlideshow}
-                icon={mdiPresentationPlay}
-              />
-            {/if}
-            <ActionButton action={Actions.Download} />
-
-            {#if isOwned || album.albumUsers.length > 1}
-              <ButtonContextMenu
-                icon={mdiDotsVertical}
-                title={$t('album_options')}
-                color="secondary"
-                offset={{ x: 175, y: 25 }}
-              >
-                {#if containsEditors}
-                  <MenuOption
-                    icon={showAlbumUsers ? mdiAccountEye : mdiAccountEyeOutline}
-                    text={showAlbumUsers ? $t('hide_asset_owners') : $t('view_asset_owners')}
-                    onClick={() => timelineManager.toggleShowAssetOwners()}
-                  />
-                {/if}
-                <ActionMenuItem action={Actions.Options} />
-                {#if isOwned && album.assetCount > 0}
-                  <MenuOption
-                    icon={mdiImageOutline}
-                    text={$t('select_album_cover')}
-                    onClick={() => (viewMode = AlbumPageViewMode.SELECT_THUMBNAIL)}
-                  />
-                {/if}
-
-                <ActionMenuItem action={Actions.Delete} />
-                <ActionMenuItem action={Actions.Leave} />
-              </ButtonContextMenu>
-            {/if}
-          {/snippet}
-        </ControlAppBar>
-      {/if}
-
       {#if viewMode === AlbumPageViewMode.SELECT_ASSETS}
-        <ControlAppBar onClose={handleCloseSelectAssets}>
-          {#snippet leading()}
-            <p class="text-lg dark:text-immich-dark-fg">
-              {#if !timelineMultiSelectManager.selectionActive}
-                {$t('add_to_album')}
-              {:else}
-                {$t('selected_count', { values: { count: timelineMultiSelectManager.assets.length } })}
-              {/if}
-            </p>
-          {/snippet}
+        <div class="fixed inset-x-0 top-0 z-30">
+          <ControlAppBar onClose={handleCloseSelectAssets}>
+            {#snippet leading()}
+              <p class="text-lg dark:text-immich-dark-fg">
+                {#if !timelineMultiSelectManager.selectionActive}
+                  {$t('add_to_album')}
+                {:else}
+                  {$t('selected_count', { values: { count: timelineMultiSelectManager.assets.length } })}
+                {/if}
+              </p>
+            {/snippet}
 
-          {#snippet trailing()}
-            <HeaderActionButton action={Upload} />
-            <HeaderActionButton action={AddAssets} />
-          {/snippet}
-        </ControlAppBar>
+            {#snippet trailing()}
+              <HeaderActionButton action={Upload} />
+              <HeaderActionButton action={AddAssets} />
+            {/snippet}
+          </ControlAppBar>
+        </div>
       {/if}
 
       {#if viewMode === AlbumPageViewMode.SELECT_THUMBNAIL}
-        <ControlAppBar onClose={() => (viewMode = AlbumPageViewMode.VIEW)}>
-          {#snippet leading()}
-            {$t('select_album_cover')}
-          {/snippet}
-        </ControlAppBar>
+        <div class="fixed inset-x-0 top-0 z-30">
+          <ControlAppBar onClose={() => (viewMode = AlbumPageViewMode.VIEW)}>
+            {#snippet leading()}
+              {$t('select_album_cover')}
+            {/snippet}
+          </ControlAppBar>
+        </div>
       {/if}
     {/if}
   </div>

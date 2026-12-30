@@ -215,7 +215,9 @@
 
 /* Lumen unified compact Cinema-style header + Studio & Cinema themes */
 #dashboard-navbar,
-#dashboard-navbar > div {
+#dashboard-navbar > div,
+.lumen-control-bar,
+.lumen-page-subheader {
   transition:
     background-color 320ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 320ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -223,15 +225,65 @@
     grid-template-columns 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-#main-search-bar {
+#main-search-bar,
+.lumen-search-input,
+.lumen-group-tab {
   border-radius: 0.45rem;
-  padding-top: 0.5rem;
-  padding-bottom: 0.5rem;
   transition:
     background-color 320ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 320ms cubic-bezier(0.22, 1, 0.36, 1),
     color 320ms ease,
     box-shadow 200ms ease;
+}
+
+#main-search-bar {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+
+.lumen-search-input-open {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.lumen-control-bar {
+  min-height: var(--navbar-height);
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+@media (max-width: 767px) {
+  .lumen-control-bar {
+    min-height: var(--navbar-height-md);
+  }
+}
+
+:root:not(.dark) .lumen-control-bar,
+:root:not(.dark) .lumen-page-subheader {
+  background-color: rgb(255 255 255 / 0.94);
+  backdrop-filter: blur(12px);
+  border-color: #e5e7eb;
+}
+
+:root:not(.dark) .lumen-search-input,
+:root:not(.dark) .lumen-group-tab {
+  background-color: #e5e7eb;
+  border: 1px solid transparent;
+}
+
+:root:not(.dark) .lumen-search-input:focus-within {
+  background-color: #ffffff;
+  border-color: #d1d5db;
+}
+
+:root:not(.dark) .lumen-group-tab-item:hover {
+  background-color: #d1d5db;
+}
+
+:root:not(.dark) input:checked + .lumen-group-tab-item {
+  background-color: #ffffff;
+  color: #111827;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
 }
 
 :root:not([data-lumen-mode='cinema']) #dashboard-navbar {
@@ -240,14 +292,31 @@
 }
 
 :root.dark:not([data-lumen-mode='cinema']) #dashboard-navbar,
-:root.dark:not([data-lumen-mode='cinema']) #sidebar {
+:root.dark:not([data-lumen-mode='cinema']) #sidebar,
+:root.dark:not([data-lumen-mode='cinema']) .lumen-control-bar,
+:root.dark:not([data-lumen-mode='cinema']) .lumen-page-subheader {
   background-color: #15171a;
   border-color: #262a2f;
 }
 
-:root.dark:not([data-lumen-mode='cinema']) #main-search-bar {
+:root.dark:not([data-lumen-mode='cinema']) #main-search-bar,
+:root.dark:not([data-lumen-mode='cinema']) .lumen-search-input,
+:root.dark:not([data-lumen-mode='cinema']) .lumen-group-tab {
   background-color: #1e2126;
   border: 1px solid #2a2e34;
+}
+
+:root.dark:not([data-lumen-mode='cinema']) .lumen-search-input:focus-within {
+  border-color: #3f4652;
+}
+
+:root.dark:not([data-lumen-mode='cinema']) .lumen-group-tab-item:hover {
+  background-color: #252931;
+}
+
+:root.dark:not([data-lumen-mode='cinema']) input:checked + .lumen-group-tab-item {
+  background-color: #2d323b;
+  color: #ffffff;
 }
 
 [data-thumbnail-focus-container] {
@@ -260,9 +329,11 @@
 }
 
 /* Cinema mode (Variant 5): pure OLED, sharp seamless wall */
-:root.dark[data-lumen-mode='cinema'] #dashboard-navbar {
+:root.dark[data-lumen-mode='cinema'] #dashboard-navbar,
+:root.dark[data-lumen-mode='cinema'] .lumen-control-bar,
+:root.dark[data-lumen-mode='cinema'] .lumen-page-subheader {
   background-color: #000000;
-  border-bottom-color: #18181b;
+  border-color: #18181b;
 }
 
 :root.dark[data-lumen-mode='cinema'] #sidebar {
@@ -271,9 +342,24 @@
   border-color: #27272a;
 }
 
-:root.dark[data-lumen-mode='cinema'] #main-search-bar {
+:root.dark[data-lumen-mode='cinema'] #main-search-bar,
+:root.dark[data-lumen-mode='cinema'] .lumen-search-input,
+:root.dark[data-lumen-mode='cinema'] .lumen-group-tab {
   background-color: #0f0f12;
   border: 1px solid #222226;
+}
+
+:root.dark[data-lumen-mode='cinema'] .lumen-search-input:focus-within {
+  border-color: #3f3f46;
+}
+
+:root.dark[data-lumen-mode='cinema'] .lumen-group-tab-item:hover {
+  background-color: #18181b;
+}
+
+:root.dark[data-lumen-mode='cinema'] input:checked + .lumen-group-tab-item {
+  background-color: #222226;
+  color: #ffffff;
 }
 
 :root[data-lumen-mode='cinema'] [data-thumbnail-focus-container] {

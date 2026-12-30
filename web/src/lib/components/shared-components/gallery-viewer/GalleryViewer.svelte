@@ -46,6 +46,7 @@
     slidingWindowOffset?: number;
     arrowNavigation?: boolean;
     allowDeletion?: boolean;
+    scrollElement?: HTMLElement | undefined;
   };
 
   let {
@@ -63,6 +64,7 @@
     pageHeaderOffset = 0,
     arrowNavigation = true,
     allowDeletion = true,
+    scrollElement = undefined,
   }: Props = $props();
 
   const navigationAssets = $derived(viewerAssets ?? assets);
@@ -104,7 +106,18 @@
     onAssetChange?.(asset);
   };
 
-  const updateSlidingWindow = () => (scrollTop = document.scrollingElement?.scrollTop ?? 0);
+  const updateSlidingWindow = () => (scrollTop = scrollElement?.scrollTop ?? document.scrollingElement?.scrollTop ?? 0);
+
+  $effect(() => {
+    const el = scrollElement;
+    if (!el) {
+      return;
+    }
+
+    updateSlidingWindow();
+    el.addEventListener('scroll', updateSlidingWindow, { passive: true });
+    return () => el.removeEventListener('scroll', updateSlidingWindow);
+  });
 
   const debouncedOnEndReached = debounce(() => onEndReached?.(), 750, { maxWait: 100, leading: true });
 

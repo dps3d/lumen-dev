@@ -1,10 +1,9 @@
 <script lang="ts">
   import ActionMenuItem from '#lib/components/ActionMenuItem.svelte';
   import OnEvents from '#lib/components/OnEvents.svelte';
-  import ControlAppBar from '#lib/components/shared-components/ControlAppBar.svelte';
+  import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
   import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
   import GalleryViewer from '#lib/components/shared-components/gallery-viewer/GalleryViewer.svelte';
-  import SearchBar from '#lib/components/shared-components/search-bar/SearchBar.svelte';
   import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
   import DeleteAssetsAction from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
@@ -22,7 +21,6 @@
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
   import { lang, locale } from '#lib/stores/preferences.store.ts';
   import { parseUtcDate } from '#lib/utils/date-time.ts';
-  import { isAlbumsRoute, isPeopleRoute } from '#lib/utils/navigation.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
   import {
     AssetVisibility,
@@ -32,7 +30,7 @@
     type SmartSearchDto,
   } from '@immich/sdk';
   import { ActionButton, CommandPaletteDefaultProvider, Icon, IconButton, LoadingSpinner } from '@immich/ui';
-  import { mdiArrowLeft, mdiClose, mdiDotsVertical, mdiImageOffOutline, mdiSelectAll } from '@mdi/js';
+  import { mdiClose, mdiDotsVertical, mdiImageOffOutline, mdiSelectAll } from '@mdi/js';
   import { onMount, tick } from 'svelte';
   import { t } from 'svelte-i18n';
   import { afterNavigate, goto } from '$app/navigation';
@@ -42,14 +40,9 @@
   const config = $derived(query.data);
 
   const viewport: Viewport = $state({ width: 0, height: 0 });
+  let scrollContainer: HTMLElement | undefined = $state();
   let searchResultsElement: HTMLElement | undefined = $state();
 
-  // The GalleryViewer pushes it's own history state, which causes weird
-  // behavior for history.back(). To prevent that we store the previous page
-  // manually and navigate back to that.
-  let previousRoute = $state<string>(Route.explore());
-
-  let scrollY = $state(0);
   let scrollYHistory = 0;
 
   type SearchTerms = MetadataSearchDto & Pick<SmartSearchDto, 'query' | 'queryAssetId'>;
@@ -94,36 +87,14 @@
     updateSearchResults(searchOptions.queryKey, (assets) => assets.filter(({ id }) => !ids.has(id)));
   };
 
-  $effect(() => {
-    if (scrollY) {
-      scrollYHistory = scrollY;
-    }
-  });
-
-  afterNavigate(({ from, shallow, type }) => {
+  afterNavigate(({ shallow, type }) => {
     if (shallow && type === 'goto') return;
-
-    // Prevent setting previousRoute to the current page.
-    if (from?.url && from.route.id !== page.route.id) {
-      previousRoute = from.url.href;
-    }
-    const route = from?.route?.id;
-
-    if (isPeopleRoute(route)) {
-      previousRoute = Route.photos();
-    }
-
-    if (isAlbumsRoute(route)) {
-      previousRoute = Route.explore();
-    }
 
     tick()
       .then(() => {
-        window.scrollTo(0, scrollYHistory);
+        scrollContainer?.scrollTo(0, scrollYHistory);
       })
-      .catch(() => {
-        // do nothing
-      });
+      .catch(() => {});
   });
 
   const handleSetVisibility = (assetIds: string[]) => {
@@ -239,148 +210,146 @@
   onMount(() => searchManager.setQuery(terms));
 </script>
 
-<svelte:window bind:scrollY />
 <OnEvents {onAlbumAddAssets} {onAssetsArchive} {onAssetsUnarchive} {onAssetsUpdate} />
 
-{#if searchTermKeys.length > 0}
-  <section id="search-chips" class="mx-auto mt-24 w-full max-w-7xl px-4 sm:px-8 lg:px-12">
-    <div class="flex w-full flex-wrap place-content-center place-items-center gap-2.5 sm:gap-3">
-      {#each searchTermKeys as searchKey (searchKey)}
-        {const value = $derived(terms[searchKey])}
-        <div
-          class="inline-flex max-w-full items-center rounded-full bg-primary/10 py-1 ps-1 pe-1 text-xs text-primary ring-1 ring-primary/15 transition-shadow hover:ring-primary/25 dark:bg-immich-dark-primary/15 dark:text-immich-dark-primary dark:ring-immich-dark-primary/20 dark:hover:ring-immich-dark-primary/30"
-        >
-          <span
-            class="shrink-0 rounded-full bg-primary px-3 py-1.5 font-medium text-light dark:bg-immich-dark-primary dark:text-immich-dark-gray"
-          >
-            {getHumanReadableSearchKey(searchKey as keyof SearchTerms)}
-          </span>
+<UserPageLayout hideNavbar={assetMultiSelectManager.selectionActive} scrollbar={false}>
+  <div
+    bind:this={scrollContainer}
+    bind:clientHeight={viewport.height}
+    onscroll={() => (scrollYHistory = scrollContainer?.scrollTop ?? 0)}
+    class="h-full immich-scrollbar overflow-y-auto"
+  >
+    {#if searchTermKeys.length > 0}
+      <section id="search-chips" class="mx-auto mt-4 w-full max-w-7xl px-4 sm:px-8 lg:px-12">
+        <div class="flex w-full flex-wrap place-content-center place-items-center gap-2.5 sm:gap-3">
+          {#each searchTermKeys as searchKey (searchKey)}
+            {const value = $derived(terms[searchKey])}
+            <div
+              class="inline-flex max-w-full items-center rounded-full bg-primary/10 py-1 ps-1 pe-1 text-xs text-primary ring-1 ring-primary/15 transition-shadow hover:ring-primary/25 dark:bg-immich-dark-primary/15 dark:text-immich-dark-primary dark:ring-immich-dark-primary/20 dark:hover:ring-immich-dark-primary/30"
+            >
+              <span
+                class="shrink-0 rounded-full bg-primary px-3 py-1.5 font-medium text-light dark:bg-immich-dark-primary dark:text-immich-dark-gray"
+              >
+                {getHumanReadableSearchKey(searchKey as keyof SearchTerms)}
+              </span>
 
-          {#if value !== true}
-            <span class="max-w-[min(36rem,55vw)] min-w-0 truncate px-3 py-1.5 text-immich-fg dark:text-immich-dark-fg">
-              {#if (searchKey === 'takenAfter' || searchKey === 'takenBefore') && typeof value === 'string'}
-                {getHumanReadableDate(value)}
-              {:else if searchKey === 'personIds' && Array.isArray(value)}
-                {#await getPersonName(value) then personName}
-                  {personName}
-                {/await}
-              {:else if searchKey === 'tagIds' && (Array.isArray(value) || value === null)}
-                {#await getTagNames(value) then tagNames}
-                  {tagNames}
-                {/await}
-              {:else if searchKey === 'rating'}
-                {$t('rating_count', { values: { count: value ?? 0 } })}
-              {:else if value === null || value === ''}
-                {$t('unknown')}
-              {:else}
-                {value}
+              {#if value !== true}
+                <span
+                  class="max-w-[min(36rem,55vw)] min-w-0 truncate px-3 py-1.5 text-immich-fg dark:text-immich-dark-fg"
+                >
+                  {#if (searchKey === 'takenAfter' || searchKey === 'takenBefore') && typeof value === 'string'}
+                    {getHumanReadableDate(value)}
+                  {:else if searchKey === 'personIds' && Array.isArray(value)}
+                    {#await getPersonName(value) then personName}
+                      {personName}
+                    {/await}
+                  {:else if searchKey === 'tagIds' && (Array.isArray(value) || value === null)}
+                    {#await getTagNames(value) then tagNames}
+                      {tagNames}
+                    {/await}
+                  {:else if searchKey === 'rating'}
+                    {$t('rating_count', { values: { count: value ?? 0 } })}
+                  {:else if value === null || value === ''}
+                    {$t('unknown')}
+                  {:else}
+                    {value}
+                  {/if}
+                </span>
               {/if}
-            </span>
-          {/if}
 
-          <button
-            type="button"
-            class="ms-0.5 flex size-7 shrink-0 items-center justify-center rounded-full text-primary outline-offset-2 outline-immich-primary transition-colors hover:bg-primary/15 focus-visible:outline-2 dark:text-immich-dark-primary dark:outline-immich-dark-primary dark:hover:bg-immich-dark-primary/20"
-            aria-label={$t('remove_filter')}
-            title={$t('remove_filter')}
-            onclick={() => removeFilter(searchKey)}
-          >
-            <Icon icon={mdiClose} size="14" />
-          </button>
+              <button
+                type="button"
+                class="ms-0.5 flex size-7 shrink-0 items-center justify-center rounded-full text-primary outline-offset-2 outline-immich-primary transition-colors hover:bg-primary/15 focus-visible:outline-2 dark:text-immich-dark-primary dark:outline-immich-dark-primary dark:hover:bg-immich-dark-primary/20"
+                aria-label={$t('remove_filter')}
+                title={$t('remove_filter')}
+                onclick={() => removeFilter(searchKey)}
+              >
+                <Icon icon={mdiClose} size="14" />
+              </button>
+            </div>
+          {/each}
         </div>
-      {/each}
-    </div>
-  </section>
-{/if}
-
-<section
-  class={['m-4 mb-12 max-h-screen bg-immich-bg dark:bg-immich-dark-bg', searchTermKeys.length === 0 && 'mt-24']}
-  bind:clientHeight={viewport.height}
-  bind:clientWidth={viewport.width}
-  bind:this={searchResultsElement}
->
-  <section id="search-content">
-    {#if searchResultAssets.length > 0}
-      <GalleryViewer
-        assets={searchResultAssets}
-        assetInteraction={assetMultiSelectManager}
-        onEndReached={loadNextPage}
-        showArchiveIcon={true}
-        {viewport}
-        onReload={reloadResults}
-        onAssetChange={replaceResult}
-        onAssetRemove={(id) => removeResults([id])}
-        slidingWindowOffset={searchResultsElement.offsetTop}
-      />
-    {:else if !resultsQuery.isLoading}
-      <div class="flex min-h-[calc(66vh-11rem)] w-full place-content-center items-center dark:text-white">
-        <div class="flex flex-col content-center items-center text-center">
-          <Icon icon={mdiImageOffOutline} size="3.5em" />
-          <p class="mt-5 text-3xl font-medium">{$t('no_results')}</p>
-          <p class="text-base font-normal">{$t('no_results_description')}</p>
-        </div>
-      </div>
+      </section>
     {/if}
 
-    {#if resultsQuery.isLoading || resultsQuery.isFetchingNextPage}
-      <div class="flex items-center justify-center py-16">
-        <LoadingSpinner size="giant" />
-      </div>
-    {/if}
-  </section>
-
-  <section>
-    {#if assetMultiSelectManager.selectionActive}
-      <div class="fixed inset-s-0 top-0 z-2 w-full">
-        <AssetSelectControlBar>
-          {const Actions = $derived(getAssetBulkActions($t))}
-          <CommandPaletteDefaultProvider name={$t('assets')} actions={Object.values(Actions)} />
-
-          <ActionButton action={Actions.CreateSharedLink} />
-          <IconButton
-            shape="round"
-            color="secondary"
-            variant="ghost"
-            aria-label={$t('select_all')}
-            icon={mdiSelectAll}
-            onclick={handleSelectAll}
+    <section
+      class={['m-4 mb-12 bg-immich-bg dark:bg-immich-dark-bg', searchTermKeys.length === 0 && 'mt-4']}
+      bind:clientWidth={viewport.width}
+      bind:this={searchResultsElement}
+    >
+      <section id="search-content">
+        {#if searchResultAssets.length > 0}
+          <GalleryViewer
+            assets={searchResultAssets}
+            assetInteraction={assetMultiSelectManager}
+            onEndReached={loadNextPage}
+            showArchiveIcon={true}
+            {viewport}
+            scrollElement={scrollContainer}
+            onReload={reloadResults}
+            onAssetChange={replaceResult}
+            onAssetRemove={(id) => removeResults([id])}
+            slidingWindowOffset={searchResultsElement.offsetTop}
           />
-          <ActionButton action={Actions.AddToAlbum} />
-          {#if assetMultiSelectManager.isAllUserOwned}
-            <ActionButton action={Actions.Favorite} />
-            <ActionButton action={Actions.Unfavorite} />
-
-            <ButtonContextMenu icon={mdiDotsVertical} title={$t('menu')}>
-              <ActionMenuItem action={Actions.AddToAlbum} />
-              <DownloadAction menuItem />
-              <ActionMenuItem action={Actions.ChangeDate} />
-              <ActionMenuItem action={Actions.ChangeDescription} />
-              <ActionMenuItem action={Actions.ChangeLocation} />
-              <ActionMenuItem action={Actions.Archive} />
-              <ActionMenuItem action={Actions.Unarchive} />
-              <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
-              <ActionMenuItem action={Actions.Tag} />
-
-              <DeleteAssetsAction menuItem onAssetDelete={removeResults} onUndoDelete={reloadResults} />
-
-              <hr />
-              <ActionMenuItem action={Actions.RegenerateThumbnailJob} />
-              <ActionMenuItem action={Actions.RefreshMetadataJob} />
-              <ActionMenuItem action={Actions.TranscodeVideoJob} />
-            </ButtonContextMenu>
-          {:else}
-            <DownloadAction />
-          {/if}
-        </AssetSelectControlBar>
-      </div>
-    {:else}
-      <div class="fixed inset-s-0 top-0 z-2 w-full">
-        <ControlAppBar onClose={() => goto(previousRoute)} backIcon={mdiArrowLeft}>
-          <div class="w-full pe-2">
-            <SearchBar grayTheme={false} />
+        {:else if !resultsQuery.isLoading}
+          <div class="flex min-h-[calc(66vh-11rem)] w-full place-content-center items-center dark:text-white">
+            <div class="flex flex-col content-center items-center text-center">
+              <Icon icon={mdiImageOffOutline} size="3.5em" />
+              <p class="mt-5 text-3xl font-medium">{$t('no_results')}</p>
+              <p class="text-base font-normal">{$t('no_results_description')}</p>
+            </div>
           </div>
-        </ControlAppBar>
-      </div>
+        {/if}
+
+        {#if resultsQuery.isLoading || resultsQuery.isFetchingNextPage}
+          <div class="flex items-center justify-center py-16">
+            <LoadingSpinner size="giant" />
+          </div>
+        {/if}
+      </section>
+    </section>
+  </div>
+</UserPageLayout>
+
+{#if assetMultiSelectManager.selectionActive}
+  <AssetSelectControlBar>
+    {const Actions = $derived(getAssetBulkActions($t))}
+    <CommandPaletteDefaultProvider name={$t('assets')} actions={Object.values(Actions)} />
+
+    <ActionButton action={Actions.CreateSharedLink} />
+    <IconButton
+      shape="round"
+      color="secondary"
+      variant="ghost"
+      aria-label={$t('select_all')}
+      icon={mdiSelectAll}
+      onclick={handleSelectAll}
+    />
+    <ActionButton action={Actions.AddToAlbum} />
+    {#if assetMultiSelectManager.isAllUserOwned}
+      <ActionButton action={Actions.Favorite} />
+      <ActionButton action={Actions.Unfavorite} />
+
+      <ButtonContextMenu icon={mdiDotsVertical} title={$t('menu')}>
+        <ActionMenuItem action={Actions.AddToAlbum} />
+        <DownloadAction menuItem />
+        <ActionMenuItem action={Actions.ChangeDate} />
+        <ActionMenuItem action={Actions.ChangeDescription} />
+        <ActionMenuItem action={Actions.ChangeLocation} />
+        <ActionMenuItem action={Actions.Archive} />
+        <ActionMenuItem action={Actions.Unarchive} />
+        <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
+        <ActionMenuItem action={Actions.Tag} />
+
+        <DeleteAssetsAction menuItem onAssetDelete={removeResults} onUndoDelete={reloadResults} />
+
+        <hr />
+        <ActionMenuItem action={Actions.RegenerateThumbnailJob} />
+        <ActionMenuItem action={Actions.RefreshMetadataJob} />
+        <ActionMenuItem action={Actions.TranscodeVideoJob} />
+      </ButtonContextMenu>
+    {:else}
+      <DownloadAction />
     {/if}
-  </section>
-</section>
+  </AssetSelectControlBar>
+{/if}

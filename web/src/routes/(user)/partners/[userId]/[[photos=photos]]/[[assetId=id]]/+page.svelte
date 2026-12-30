@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ControlAppBar from '#lib/components/shared-components/ControlAppBar.svelte';
+  import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
   import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
   import Timeline from '#lib/components/timeline/Timeline.svelte';
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
@@ -9,7 +9,7 @@
   import { Route } from '#lib/route.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
   import { AssetVisibility } from '@immich/sdk';
-  import { ActionButton, CommandPaletteDefaultProvider } from '@immich/ui';
+  import { ActionButton, CommandPaletteDefaultProvider, IconButton } from '@immich/ui';
   import { mdiArrowLeft } from '@mdi/js';
   import { t } from 'svelte-i18n';
   import { goto } from '$app/navigation';
@@ -27,9 +27,29 @@
   });
 </script>
 
-<main class="relative h-dvh overflow-hidden px-2 pt-(--navbar-height) max-md:pt-(--navbar-height-md) md:px-6">
-  <Timeline enableRouting={true} {options} assetInteraction={assetMultiSelectManager} />
-</main>
+<UserPageLayout hideNavbar={assetMultiSelectManager.selectionActive} scrollbar={false}>
+  <div class="flex h-full flex-col overflow-hidden">
+    {#if !assetMultiSelectManager.selectionActive}
+      <div class="lumen-page-subheader flex h-14 shrink-0 items-center gap-2 border-b px-3 sm:px-5">
+        <IconButton
+          icon={mdiArrowLeft}
+          shape="round"
+          variant="ghost"
+          color="secondary"
+          aria-label={$t('go_back')}
+          onclick={() => goto(Route.sharing())}
+        />
+        <p class="truncate text-sm font-medium text-immich-fg dark:text-immich-dark-fg">
+          {$t('partner_list_user_photos', { values: { user: partner.name } })}
+        </p>
+      </div>
+    {/if}
+
+    <div class="relative min-h-0 flex-1 overflow-hidden px-2 md:px-6">
+      <Timeline enableRouting={true} {options} assetInteraction={assetMultiSelectManager} />
+    </div>
+  </div>
+</UserPageLayout>
 
 {#if assetMultiSelectManager.selectionActive}
   <AssetSelectControlBar>
@@ -40,12 +60,4 @@
     <ActionButton action={Actions.AddToAlbum} />
     <DownloadAction />
   </AssetSelectControlBar>
-{:else}
-  <ControlAppBar backIcon={mdiArrowLeft} onClose={() => goto(Route.sharing())}>
-    {#snippet leading()}
-      <p class="whitespace-nowrap text-immich-fg dark:text-immich-dark-fg">
-        {$t('partner_list_user_photos', { values: { user: partner.name } })}
-      </p>
-    {/snippet}
-  </ControlAppBar>
 {/if}

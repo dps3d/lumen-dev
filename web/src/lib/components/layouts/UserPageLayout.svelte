@@ -68,7 +68,9 @@
   </div>
 
   {#if title || buttons}
-    <div class="absolute flex h-16 w-full place-items-center justify-between gap-4 border-b p-2 text-dark">
+    <div
+      class="lumen-page-subheader absolute flex h-16 w-full place-items-center justify-between gap-4 border-b px-4 py-2 text-dark"
+    >
       <div class="flex shrink-0 items-center gap-2">
         {#if title}
           <div class="pe-8 outline-none" tabindex="-1" id={headerId}>{title}</div>

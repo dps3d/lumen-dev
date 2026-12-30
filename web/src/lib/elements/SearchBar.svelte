@@ -37,9 +37,9 @@
 </script>
 
 <div
-  class="flex items-center text-sm {roundedBottom
-    ? 'rounded-2xl'
-    : 'rounded-t-lg'} h-full place-items-center gap-2 bg-gray-200 p-2 dark:bg-gray-800"
+  class="lumen-search-input flex h-full items-center gap-2 px-2 py-1.5 text-sm {roundedBottom
+    ? ''
+    : 'lumen-search-input-open'}"
 >
   <IconButton
     shape="round"
@@ -51,7 +51,7 @@
     onclick={() => onSearch({ force: true })}
   />
   <input
-    class="w-full gap-2 bg-gray-200 dark:bg-gray-800 dark:text-white"
+    class="w-full bg-transparent text-immich-fg/75 outline-none placeholder:text-immich-fg/50 dark:text-immich-dark-fg dark:placeholder:text-immich-dark-fg/50"
     type="text"
     {placeholder}
     bind:value={name}

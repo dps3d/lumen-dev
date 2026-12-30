@@ -19,11 +19,7 @@
   import DragAndDropUploadOverlay from './DragAndDropUploadOverlay.svelte';
 
   const NON_SHELL_ROUTE_PREFIXES = [
-    '/(user)/albums/[albumId=id]',
     '/(user)/memories/[id]',
-    '/(user)/partners/[userId]',
-    '/(user)/people/[personId]',
-    '/(user)/search',
     '/(user)/share/[key]',
     '/(user)/s/[slug]',
     '/(user)/workflows/[workflowId]',
@@ -53,7 +49,7 @@
   let lastScrollTarget: HTMLElement | null = null;
 
   const hasPersistentShell = $derived(
-    Boolean(page.route.id) && !NON_SHELL_ROUTE_PREFIXES.some((prefix) => page.route.id?.startsWith(prefix)),
+    Boolean(page.route.id) && NON_SHELL_ROUTE_PREFIXES.every((prefix) => !page.route.id?.startsWith(prefix)),
   );
 
   const supportsInspector = $derived(
@@ -213,7 +209,7 @@
 
 {#if lumenUiStore.transition.active}
   {#key lumenUiStore.transition.seq}
-    {@const toCinema = lumenUiStore.transition.target === 'cinema'}
+    {const toCinema = $derived(lumenUiStore.transition.target === 'cinema')}
     <div
       aria-hidden="true"
       class="pointer-events-none fixed inset-0 z-50 flex items-center justify-center overflow-hidden"

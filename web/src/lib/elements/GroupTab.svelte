@@ -12,9 +12,7 @@
   const id = $props.id();
 </script>
 
-<fieldset
-  class="flex h-full rounded-2xl bg-gray-200 ring-gray-400 has-focus-visible:ring dark:bg-immich-dark-gray dark:ring-gray-600"
->
+<fieldset class="lumen-group-tab flex h-full p-0.5 ring-primary/40 has-focus-visible:ring">
   <legend class="sr-only">{label}</legend>
   {#each filters as filter, index (`${id}-${index}`)}
     <div class="group">
@@ -29,7 +27,7 @@
       />
       <label
         for="{id}-{index}"
-        class="flex h-full cursor-pointer items-center px-4 text-sm group-first-of-type:rounded-s-2xl group-last-of-type:rounded-e-2xl peer-checked:bg-gray-300 hover:bg-gray-300 peer-checked:dark:bg-gray-700 dark:hover:bg-gray-800"
+        class="lumen-group-tab-item flex h-full cursor-pointer items-center rounded-[0.35rem] px-3.5 text-sm text-immich-fg/75 transition-colors dark:text-immich-dark-fg/80"
       >
         {labels?.[index] ?? filter}
       </label>

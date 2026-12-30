@@ -17,8 +17,16 @@
   let { backIcon = mdiClose, class: className = '', onClose, title, leading, children, trailing }: Props = $props();
 </script>
 
-<div class="absolute top-0 w-full bg-transparent p-2" data-testid="control-bar">
-  <ControlBar closeIcon={backIcon} {onClose} shape="round" class={className}>
+<div class="absolute inset-x-0 top-0 w-full" data-testid="control-bar">
+  <ControlBar
+    closeIcon={backIcon}
+    {onClose}
+    shape="rectangle"
+    class={[
+      'lumen-control-bar h-(--navbar-height) border-b px-2 py-1.5 max-md:h-(--navbar-height-md) sm:px-4',
+      className,
+    ]}
+  >
     {#if title || leading}
       <ControlBarHeader>
         {#if title}

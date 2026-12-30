@@ -30,7 +30,7 @@
     );
   };
 
-  const textClasses = 'text-2xl lg:text-6xl text-primary';
+  const textClasses = 'text-2xl lg:text-5xl font-semibold text-immich-fg dark:text-immich-dark-fg';
 </script>
 
 <div class="mb-2">
