@@ -5,9 +5,15 @@ import {
   checkAndUploadMediaBatch,
   extractTopLevelSubfolderName,
   isSupportedMediaFile,
-  openFolderUploadDialog,
+  pickFolderMediaFiles,
+  type FileUploadLiveState,
   type FileUploadOutcome,
 } from '#lib/utils/file-uploader.ts';
+import {
+  computeFileLoadedBytes,
+  type FolderUploadFileItem,
+  type FolderUploadFileStatus,
+} from '#lib/utils/folder-upload-tree.ts';
 import { toastManager } from '@immich/ui';
 import { t } from 'svelte-i18n';
 import { SvelteMap } from 'svelte/reactivity';
@@ -46,6 +52,16 @@ export interface FolderSyncStats {
   duplicates: number;
   skippedCached: number;
   errors: number;
+}
+
+export type FolderUploadPhase = 'scanning' | 'hashing' | 'uploading' | 'done';
+
+export interface FolderUploadSession {
+  rootName: string;
+  phase: FolderUploadPhase;
+  checkedFiles: number;
+  totalToCheck: number;
+  files: FolderUploadFileItem[];
 }
 
 export interface SyncedFolderSummary {
@@ -231,6 +247,7 @@ const collectMediaFiles = async (
   directoryHandle: DirectoryPickerHandle,
   extensions: string[],
   prefix = '',
+  onFileFound?: (item: { file: File; relativePath: string }) => void,
 ): Promise<Array<{ file: File; relativePath: string }>> => {
   const results: Array<{ file: File; relativePath: string }> = [];
 
@@ -240,7 +257,7 @@ const collectMediaFiles = async (
       if (IGNORED_DIRECTORY_NAMES.has(entry.name.toLowerCase())) {
         continue;
       }
-      const nested = await collectMediaFiles(entry, extensions, entryPath);
+      const nested = await collectMediaFiles(entry, extensions, entryPath, onFileFound);
       results.push(...nested);
     } else if (entry.kind === 'file') {
       const lowerName = entry.name.toLowerCase();
@@ -249,7 +266,9 @@ const collectMediaFiles = async (
       }
       const file = await entry.getFile();
       if (isSupportedMediaFile(file, extensions)) {
-        results.push({ file, relativePath: entryPath });
+        const discoveredItem = { file, relativePath: entryPath };
+        results.push(discoveredItem);
+        onFileFound?.(discoveredItem);
       }
     }
   }
@@ -285,9 +304,81 @@ class FolderSyncManager {
   isSyncing = $state(false);
   activeFolderId = $state<string | null>(null);
   progressMessage = $state('');
+  uploadSession = $state<FolderUploadSession | null>(null);
 
   #loadedUserId: string | null = null;
   #recordsById = new Map<string, StoredFolderRecord>();
+
+  get uploadPercent(): number {
+    const session = this.uploadSession;
+    if (!session || session.files.length === 0) {
+      return 0;
+    }
+
+    if (session.phase === 'done') {
+      return 100;
+    }
+
+    if (session.phase === 'scanning') {
+      return 0;
+    }
+
+    if (session.phase === 'hashing') {
+      if (session.totalToCheck <= 0) {
+        return 0;
+      }
+      return Math.min(99, Math.round((session.checkedFiles / session.totalToCheck) * 100));
+    }
+
+    let totalBytes = 0;
+    let loadedBytes = 0;
+    for (const file of session.files) {
+      totalBytes += file.size;
+      loadedBytes += computeFileLoadedBytes(file);
+    }
+
+    if (totalBytes <= 0) {
+      const completed = session.files.filter(
+        (file) =>
+          file.status === 'uploaded' ||
+          file.status === 'duplicate' ||
+          file.status === 'skipped' ||
+          file.status === 'error',
+      ).length;
+      return Math.round((completed / session.files.length) * 100);
+    }
+
+    return Math.min(100, Math.round((loadedBytes / totalBytes) * 100));
+  }
+
+  clearUploadSession() {
+    if (this.isSyncing) {
+      return;
+    }
+    this.uploadSession = null;
+  }
+
+  #updateSessionFile(index: number, status: FolderUploadFileStatus, progress?: number) {
+    if (!this.uploadSession) {
+      return;
+    }
+    const item = this.uploadSession.files[index];
+    if (!item) {
+      return;
+    }
+    item.status = status;
+    if (progress !== undefined) {
+      item.progress = progress;
+    }
+  }
+
+  #applyLiveFileState(fileIndexByFile: WeakMap<File, number>, file: File, state: FileUploadLiveState) {
+    const index = fileIndexByFile.get(file);
+    if (index === undefined) {
+      return;
+    }
+    this.#updateSessionFile(index, state.status, state.progress);
+  }
 
   constructor() {
     eventManager.on({
@@ -306,6 +397,7 @@ class FolderSyncManager {
     this.isSyncing = false;
     this.activeFolderId = null;
     this.progressMessage = '';
+    this.uploadSession = null;
   }
 
   async load(force = false): Promise<void> {
@@ -466,12 +558,61 @@ class FolderSyncManager {
       return null;
     }
 
+    const mediaFiles = await pickFolderMediaFiles();
+    if (mediaFiles.length === 0) {
+      return null;
+    }
+
+    const translate = get(t);
+    const firstPath = mediaFiles[0].webkitRelativePath || '';
+    const rootName = firstPath.split(/[/\\]+/).find((segment) => segment.trim().length > 0) || translate('folders');
+    const fileIndexByFile = new WeakMap<File, number>();
+    const sessionFiles: FolderUploadFileItem[] = mediaFiles.map((file, index) => {
+      fileIndexByFile.set(file, index);
+      return {
+        id: `${index}-${file.webkitRelativePath || file.name}`,
+        relativePath: file.webkitRelativePath || file.name,
+        fileName: file.name,
+        size: file.size,
+        status: 'pending',
+        progress: 0,
+      };
+    });
+
     this.isSyncing = true;
-    this.progressMessage = get(t)('folder_sync_uploading');
+    this.progressMessage = translate('folder_sync_checking_duplicates', {
+      values: { checked: 0, total: mediaFiles.length },
+    });
+    this.uploadSession = {
+      rootName,
+      phase: 'hashing',
+      checkedFiles: 0,
+      totalToCheck: mediaFiles.length,
+      files: sessionFiles,
+    };
+
     try {
-      const outcomes = await openFolderUploadDialog();
-      if (outcomes.length === 0) {
-        return null;
+      const outcomes = await checkAndUploadMediaBatch(mediaFiles, {
+        onProgress: (checked, total) => {
+          if (this.uploadSession) {
+            this.uploadSession.checkedFiles = checked;
+            this.uploadSession.totalToCheck = total;
+          }
+          this.progressMessage = translate('folder_sync_checking_duplicates', {
+            values: { checked, total },
+          });
+        },
+        onUploadPhaseStart: () => {
+          if (this.uploadSession) {
+            this.uploadSession.phase = 'uploading';
+          }
+          this.progressMessage = translate('folder_sync_uploading');
+        },
+        onFileStateChange: (file, state) => this.#applyLiveFileState(fileIndexByFile, file, state),
+      });
+
+      if (this.uploadSession) {
+        this.uploadSession.phase = 'done';
       }
 
       const stats = summarizeOutcomes(outcomes, outcomes.length, 0);
@@ -492,25 +633,56 @@ class FolderSyncManager {
     }
 
     this.progressMessage = translate('folder_sync_scanning', { values: { name: record.name } });
-    const extensions = uploadManager.getExtensions();
-    const discovered = await collectMediaFiles(record.handle, extensions);
-    const cachedFiles = await getSyncedFilesByFolder(record.id);
+    this.uploadSession = {
+      rootName: record.name,
+      phase: 'scanning',
+      checkedFiles: 0,
+      totalToCheck: 0,
+      files: [],
+    };
 
+    const extensions = uploadManager.getExtensions();
+    const discovered = await collectMediaFiles(record.handle, extensions, '', (item) => {
+      if (!this.uploadSession) {
+        return;
+      }
+      this.uploadSession.files.push({
+        id: `${this.uploadSession.files.length}-${item.relativePath}`,
+        relativePath: item.relativePath,
+        fileName: item.file.name,
+        size: item.file.size,
+        status: 'pending',
+        progress: 0,
+      });
+    });
+
+    const cachedFiles = await getSyncedFilesByFolder(record.id);
     const pending: Array<{ file: File; relativePath: string }> = [];
+    const fileIndexByFile = new WeakMap<File, number>();
     let skippedCached = 0;
 
-    for (const item of discovered) {
+    for (const [index, item] of discovered.entries()) {
       const cached = cachedFiles[item.relativePath];
       if (cached && cached.size === item.file.size && cached.lastModified === item.file.lastModified) {
         skippedCached++;
+        this.#updateSessionFile(index, 'skipped', 100);
         continue;
       }
+      fileIndexByFile.set(item.file, index);
       pending.push(item);
     }
 
     let outcomes: FileUploadOutcome[] = [];
     if (pending.length > 0) {
-      this.progressMessage = translate('folder_sync_uploading');
+      if (this.uploadSession) {
+        this.uploadSession.phase = 'hashing';
+        this.uploadSession.checkedFiles = 0;
+        this.uploadSession.totalToCheck = pending.length;
+      }
+      this.progressMessage = translate('folder_sync_checking_duplicates', {
+        values: { checked: 0, total: pending.length },
+      });
+
       const sourceFolderByFile = new SvelteMap<File, string>();
       for (const item of pending) {
         const folderName = extractTopLevelSubfolderName(item.relativePath, false);
@@ -520,7 +692,25 @@ class FolderSyncManager {
       }
       outcomes = await checkAndUploadMediaBatch(
         pending.map((item) => item.file),
-        { sourceFolderByFile },
+        {
+          sourceFolderByFile,
+          onProgress: (checked, total) => {
+            if (this.uploadSession) {
+              this.uploadSession.checkedFiles = checked;
+              this.uploadSession.totalToCheck = total;
+            }
+            this.progressMessage = translate('folder_sync_checking_duplicates', {
+              values: { checked, total },
+            });
+          },
+          onUploadPhaseStart: () => {
+            if (this.uploadSession) {
+              this.uploadSession.phase = 'uploading';
+            }
+            this.progressMessage = translate('folder_sync_uploading');
+          },
+          onFileStateChange: (file, state) => this.#applyLiveFileState(fileIndexByFile, file, state),
+        },
       );
 
       const now = Date.now();
@@ -541,6 +731,10 @@ class FolderSyncManager {
         });
       }
       await putSyncedFileRecords(toStore);
+    }
+
+    if (this.uploadSession) {
+      this.uploadSession.phase = 'done';
     }
 
     const stats = summarizeOutcomes(outcomes, discovered.length, skippedCached);

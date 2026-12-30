@@ -4,24 +4,25 @@
 
 <script lang="ts">
   import { clickOutside } from '#lib/actions/click-outside.ts';
+  import Logo from '#lib/components/shared-components/LumenLogo.svelte';
   import NotificationPanel from '#lib/components/shared-components/navigation-bar/NotificationPanel.svelte';
   import SearchBar from '#lib/components/shared-components/search-bar/SearchBar.svelte';
   import SkipLink from '#lib/elements/SkipLink.svelte';
-  import FolderSyncModal from '#lib/modals/FolderSyncModal.svelte';
-  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { folderSyncManager } from '#lib/managers/folder-sync-manager.svelte.ts';
+  import FolderSyncModal from '#lib/modals/FolderSyncModal.svelte';
   import { createQuery } from '#lib/queries/client.ts';
   import { getNotificationsQuery } from '#lib/queries/notification.query.ts';
   import { Route } from '#lib/route.ts';
   import { getGlobalActions } from '#lib/services/app.service.ts';
-  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
   import { lumenUiStore } from '#lib/stores/lumen-ui.svelte.ts';
+  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
   import { sidebarStore } from '#lib/stores/sidebar.svelte.ts';
   import { SlideshowState, slideshowStore } from '#lib/stores/slideshow.store.ts';
   import { handlePromiseError } from '#lib/utils.ts';
   import { navigate } from '#lib/utils/navigation.ts';
   import { ActionButton, Button, Icon, IconButton, modalManager, toastManager } from '@immich/ui';
-  import Logo from '#lib/components/shared-components/LumenLogo.svelte';
   import {
     mdiBellBadge,
     mdiBellOutline,
@@ -29,6 +30,7 @@
     mdiFolderSyncOutline,
     mdiFullscreen,
     mdiInformationOutline,
+    mdiLoading,
     mdiMenu,
     mdiPlay,
     mdiTrayArrowUp,
@@ -81,10 +83,13 @@
 
 <svelte:window bind:innerWidth />
 
-<nav id="dashboard-navbar" class="h-(--navbar-height) w-full max-w-full overflow-x-clip text-sm max-md:h-(--navbar-height-md)">
+<nav
+  id="dashboard-navbar"
+  class="h-(--navbar-height) w-full max-w-full overflow-x-clip text-sm max-md:h-(--navbar-height-md)"
+>
   <SkipLink text={$t('skip_to_content')} />
   <div
-    class="grid h-full w-full items-center py-1.5 {lumenUiStore.isStudio && lumenUiStore.studioSidebarOpen
+    class="grid size-full items-center py-1.5 {lumenUiStore.isStudio && lumenUiStore.studioSidebarOpen
       ? 'grid-cols-[auto_1fr] sidebar:grid-cols-[16rem_1fr]'
       : 'grid-cols-[auto_1fr] sidebar:grid-cols-[12.5rem_1fr]'} {noBorder ? '' : 'border-b'}"
   >
@@ -123,6 +128,17 @@
       </div>
 
       <section class="flex w-full min-w-0 place-items-center justify-end gap-0.5 sm:w-auto md:gap-2">
+        {#if !page.url.pathname.includes('/admin') && folderSyncManager.isSyncing}
+          <button
+            type="button"
+            onclick={() => handlePromiseError(modalManager.show(FolderSyncModal, {}))}
+            title={folderSyncManager.progressMessage || $t('folder_sync_title')}
+            class="inline-flex items-center gap-1.5 rounded-lg border border-immich-primary/35 bg-immich-primary/10 px-2.5 py-1.5 text-xs font-medium text-immich-primary transition hover:bg-immich-primary/15 dark:border-immich-dark-primary/40 dark:bg-immich-dark-primary/15 dark:text-immich-dark-primary dark:hover:bg-immich-dark-primary/20"
+          >
+            <Icon icon={mdiLoading} size="15" spin />
+            <span class="tabular-nums">{folderSyncManager.uploadPercent}%</span>
+          </button>
+        {/if}
 
         {#if !page.url.pathname.includes('/admin')}
           {#key lumenUiStore.isCinema}

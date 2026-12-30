@@ -34,6 +34,13 @@ export type FileUploadOutcome = {
   assetId?: string;
 };
 
+export type FileUploadLiveState = {
+  status: 'checking' | 'uploading' | 'uploaded' | 'duplicate' | 'error';
+  progress?: number;
+};
+
+export type FileUploadStateCallback = (file: File, state: FileUploadLiveState) => void;
+
 type DirectoryInputElement = HTMLInputElement & { webkitdirectory?: boolean };
 
 const LUMEN_UPLOAD_CONTEXT_METADATA_KEY = 'lumen-upload-context';
@@ -163,7 +170,7 @@ export const openFileUploadDialog = async (options: FileUploadParam = {}) => {
   return fileUploadHandler({ files, albumId });
 };
 
-export const openFolderUploadDialog = async (options: { albumId?: string } = {}): Promise<FileUploadOutcome[]> => {
+export const pickFolderMediaFiles = async (): Promise<File[]> => {
   const files = await openFolderPicker();
   if (files.length === 0) {
     return [];
@@ -176,17 +183,27 @@ export const openFolderUploadDialog = async (options: { albumId?: string } = {})
     return [];
   }
 
+  return mediaFiles;
+};
+
+export const openFolderUploadDialog = async (options: { albumId?: string } = {}): Promise<FileUploadOutcome[]> => {
+  const mediaFiles = await pickFolderMediaFiles();
+  if (mediaFiles.length === 0) {
+    return [];
+  }
+
   return checkAndUploadMediaBatch(mediaFiles, { albumId: options.albumId });
 };
 
 type FileUploadHandlerParams = Omit<
   FileUploaderParams,
-  'deviceAssetId' | 'assetFile' | 'skipDuplicateCheck' | 'sourceFolderName'
+  'deviceAssetId' | 'assetFile' | 'skipDuplicateCheck' | 'sourceFolderName' | 'onStateChange'
 > & {
   files: File[];
   silentUnsupported?: boolean;
   precheckedFiles?: Set<File>;
   sourceFolderByFile?: WeakMap<File, string> | Map<File, string>;
+  onFileStateChange?: FileUploadStateCallback;
 };
 
 export const fileUploadHandlerWithResults = async ({
@@ -196,6 +213,7 @@ export const fileUploadHandlerWithResults = async ({
   silentUnsupported = false,
   precheckedFiles,
   sourceFolderByFile,
+  onFileStateChange,
 }: FileUploadHandlerParams): Promise<FileUploadOutcome[]> => {
   const extensions = uploadManager.getExtensions();
   const promises: Array<Promise<FileUploadOutcome>> = [];
@@ -215,6 +233,7 @@ export const fileUploadHandlerWithResults = async ({
             isLockedAssets,
             skipDuplicateCheck,
             sourceFolderName,
+            onStateChange: onFileStateChange ? (state) => onFileStateChange(file, state) : undefined,
           });
           return { file, ...result };
         }),
@@ -236,6 +255,8 @@ export const checkAndUploadMediaBatch = async (
     isLockedAssets?: boolean;
     batchSize?: number;
     onProgress?: (checked: number, total: number) => void;
+    onFileStateChange?: FileUploadStateCallback;
+    onUploadPhaseStart?: (pendingCount: number) => void;
     sourceFolderByFile?: WeakMap<File, string> | Map<File, string>;
   } = {},
 ): Promise<FileUploadOutcome[]> => {
@@ -244,12 +265,14 @@ export const checkAndUploadMediaBatch = async (
   }
 
   if (authManager.isSharedLink) {
+    options.onUploadPhaseStart?.(items.length);
     return fileUploadHandlerWithResults({
       files: items,
       albumId: options.albumId,
       isLockedAssets: options.isLockedAssets,
       silentUnsupported: true,
       sourceFolderByFile: options.sourceFolderByFile,
+      onFileStateChange: options.onFileStateChange,
     });
   }
 
@@ -260,6 +283,7 @@ export const checkAndUploadMediaBatch = async (
   const checksums = await Promise.all(
     items.map((file) =>
       hashQueue.addTask(async () => {
+        options.onFileStateChange?.(file, { status: 'checking', progress: 0 });
         try {
           return await hashFile(file);
         } catch (error) {
@@ -313,6 +337,7 @@ export const checkAndUploadMediaBatch = async (
           status: 'duplicate',
           assetId: result.assetId,
         };
+        options.onFileStateChange?.(entry.file, { status: 'duplicate', progress: 100 });
         duplicateAssetIds.push(result.assetId);
         const folderName =
           options.sourceFolderByFile?.get(entry.file) ??
@@ -355,6 +380,7 @@ export const checkAndUploadMediaBatch = async (
     .filter((entry) => outcomes[entry.index] === undefined);
 
   if (pendingEntries.length > 0) {
+    options.onUploadPhaseStart?.(pendingEntries.length);
     const uploadedOutcomes = await fileUploadHandlerWithResults({
       files: pendingEntries.map((entry) => entry.file),
       albumId: options.albumId,
@@ -362,6 +388,7 @@ export const checkAndUploadMediaBatch = async (
       silentUnsupported: true,
       precheckedFiles,
       sourceFolderByFile: options.sourceFolderByFile,
+      onFileStateChange: options.onFileStateChange,
     });
 
     for (const [offset, outcome] of uploadedOutcomes.entries()) {
@@ -413,6 +440,7 @@ type FileUploaderParams = {
   isLockedAssets?: boolean;
   skipDuplicateCheck?: boolean;
   sourceFolderName?: string;
+  onStateChange?: (state: FileUploadLiveState) => void;
   // TODO rework the asset uploader and remove this
   deviceAssetId: string;
 };
@@ -425,6 +453,7 @@ async function fileUploader({
   isLockedAssets = false,
   skipDuplicateCheck = false,
   sourceFolderName,
+  onStateChange,
 }: FileUploaderParams): Promise<{ assetId?: string; status: 'uploaded' | 'duplicate' | 'error' }> {
   const fileCreatedAt = new Date(assetFile.lastModified).toISOString();
   const $t = get(t);
@@ -482,10 +511,15 @@ async function fileUploader({
       const queryParams = asQueryString(authManager.params);
 
       uploadAssetsStore.updateItem(deviceAssetId, { message: $t('asset_uploading') });
+      onStateChange?.({ status: 'uploading', progress: 0 });
       const response = await uploadRequest<AssetMediaResponseDto>({
         url: getBaseUrl() + '/assets' + (queryParams ? `?${queryParams}` : ''),
         data: formData,
-        onUploadProgress: (event) => uploadAssetsStore.updateProgress(deviceAssetId, event.loaded, event.total),
+        onUploadProgress: (event) => {
+          uploadAssetsStore.updateProgress(deviceAssetId, event.loaded, event.total);
+          const percent = event.total > 0 ? Math.min(100, Math.round((event.loaded / event.total) * 100)) : 0;
+          onStateChange?.({ status: 'uploading', progress: percent });
+        },
       });
 
       if (![200, 201].includes(response.status)) {
@@ -497,6 +531,7 @@ async function fileUploader({
 
     if (responseData.status === AssetMediaStatus.Duplicate) {
       uploadAssetsStore.track('duplicate');
+      onStateChange?.({ status: 'duplicate', progress: 100 });
       if (resolvedFolderName && !authManager.isSharedLink) {
         try {
           await updateAssetMetadata({
@@ -511,6 +546,7 @@ async function fileUploader({
       }
     } else {
       uploadAssetsStore.track('success');
+      onStateChange?.({ status: 'uploaded', progress: 100 });
     }
 
     if (albumId && !authManager.isSharedLink) {
@@ -545,6 +581,7 @@ async function fileUploader({
 
     const errorMessage = handleError(error, $t('errors.unable_to_upload_file'));
     uploadAssetsStore.track('error');
+    onStateChange?.({ status: 'error', progress: 0 });
     uploadAssetsStore.updateItem(deviceAssetId, { state: UploadState.ERROR, error: errorMessage });
     return { status: 'error' };
   }

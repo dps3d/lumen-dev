@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FolderUploadProgressCard from '#lib/components/folder-sync/FolderUploadProgressCard.svelte';
   import { folderSyncManager, type SyncedFolderSummary } from '#lib/managers/folder-sync-manager.svelte.ts';
   import { handlePromiseError } from '#lib/utils.ts';
   import { BasicModal, Button, Icon, IconButton, LoadingSpinner, Text } from '@immich/ui';
@@ -54,7 +55,12 @@
   };
 </script>
 
-<BasicModal title={$t('folder_sync_title')} icon={mdiFolderSyncOutline} size="medium" {onClose}>
+<BasicModal
+  title={$t('folder_sync_title')}
+  icon={mdiFolderSyncOutline}
+  size={folderSyncManager.uploadSession ? 'large' : 'medium'}
+  {onClose}
+>
   <div class="flex flex-col gap-4">
     <Text size="small" color="muted">{$t('folder_sync_description')}</Text>
 
@@ -93,7 +99,9 @@
         </Button>
       </div>
 
-      {#if folderSyncManager.isSyncing && folderSyncManager.progressMessage}
+      {#if folderSyncManager.uploadSession}
+        <FolderUploadProgressCard />
+      {:else if folderSyncManager.isSyncing && folderSyncManager.progressMessage}
         <div class="flex items-center gap-2 rounded-lg border bg-subtle px-3 py-2 text-xs">
           <LoadingSpinner size="small" />
           <span class="truncate">{folderSyncManager.progressMessage}</span>
@@ -180,6 +188,9 @@
             {$t('folder_sync_select_folder_once')}
           </Button>
         </div>
+        {#if folderSyncManager.uploadSession}
+          <FolderUploadProgressCard />
+        {/if}
       </div>
     {/if}
   </div>
