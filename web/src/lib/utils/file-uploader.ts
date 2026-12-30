@@ -13,6 +13,8 @@ import {
   AssetUploadAction,
   AssetVisibility,
   getBaseUrl,
+  updateAssetMetadata,
+  updateBulkAssetMetadata,
   type AssetMediaResponseDto,
 } from '@immich/sdk';
 import { toastManager } from '@immich/ui';
@@ -33,6 +35,34 @@ export type FileUploadOutcome = {
 };
 
 type DirectoryInputElement = HTMLInputElement & { webkitdirectory?: boolean };
+
+const LUMEN_UPLOAD_CONTEXT_METADATA_KEY = 'lumen-upload-context';
+
+export const extractTopLevelSubfolderName = (
+  relativePath?: string | null,
+  includesRootSegment = false,
+): string | undefined => {
+  if (!relativePath) {
+    return undefined;
+  }
+
+  const segments = relativePath
+    .split(/[/\\]+/)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
+
+  const requiredSegments = includesRootSegment ? 3 : 2;
+  if (segments.length < requiredSegments) {
+    return undefined;
+  }
+
+  const folderName = includesRootSegment ? segments[1] : segments[0];
+  if (!folderName || folderName.length > 100) {
+    return undefined;
+  }
+
+  return folderName;
+};
 
 export const isSupportedMediaFile = (file: File, extensions = uploadManager.getExtensions()): boolean => {
   const name = file.name.toLowerCase();
@@ -149,10 +179,14 @@ export const openFolderUploadDialog = async (options: { albumId?: string } = {})
   return checkAndUploadMediaBatch(mediaFiles, { albumId: options.albumId });
 };
 
-type FileUploadHandlerParams = Omit<FileUploaderParams, 'deviceAssetId' | 'assetFile' | 'skipDuplicateCheck'> & {
+type FileUploadHandlerParams = Omit<
+  FileUploaderParams,
+  'deviceAssetId' | 'assetFile' | 'skipDuplicateCheck' | 'sourceFolderName'
+> & {
   files: File[];
   silentUnsupported?: boolean;
   precheckedFiles?: Set<File>;
+  sourceFolderByFile?: WeakMap<File, string> | Map<File, string>;
 };
 
 export const fileUploadHandlerWithResults = async ({
@@ -161,6 +195,7 @@ export const fileUploadHandlerWithResults = async ({
   isLockedAssets = false,
   silentUnsupported = false,
   precheckedFiles,
+  sourceFolderByFile,
 }: FileUploadHandlerParams): Promise<FileUploadOutcome[]> => {
   const extensions = uploadManager.getExtensions();
   const promises: Array<Promise<FileUploadOutcome>> = [];
@@ -168,6 +203,8 @@ export const fileUploadHandlerWithResults = async ({
     if (isSupportedMediaFile(file, extensions)) {
       const deviceAssetId = getDeviceAssetId(file);
       const skipDuplicateCheck = precheckedFiles?.has(file) ?? false;
+      const sourceFolderName =
+        sourceFolderByFile?.get(file) ?? extractTopLevelSubfolderName(file.webkitRelativePath, true);
       uploadAssetsStore.addItem({ id: deviceAssetId, file, albumId });
       promises.push(
         uploadExecutionQueue.addTask(async () => {
@@ -177,6 +214,7 @@ export const fileUploadHandlerWithResults = async ({
             albumId,
             isLockedAssets,
             skipDuplicateCheck,
+            sourceFolderName,
           });
           return { file, ...result };
         }),
@@ -198,6 +236,7 @@ export const checkAndUploadMediaBatch = async (
     isLockedAssets?: boolean;
     batchSize?: number;
     onProgress?: (checked: number, total: number) => void;
+    sourceFolderByFile?: WeakMap<File, string> | Map<File, string>;
   } = {},
 ): Promise<FileUploadOutcome[]> => {
   if (items.length === 0) {
@@ -210,6 +249,7 @@ export const checkAndUploadMediaBatch = async (
       albumId: options.albumId,
       isLockedAssets: options.isLockedAssets,
       silentUnsupported: true,
+      sourceFolderByFile: options.sourceFolderByFile,
     });
   }
 
@@ -236,6 +276,7 @@ export const checkAndUploadMediaBatch = async (
   const outcomes: Array<FileUploadOutcome | undefined> = Array.from({ length: items.length });
   const precheckedFiles = new Set<File>();
   const duplicateAssetIds: string[] = [];
+  const duplicateFolderContext = new Map<string, string>();
 
   const hashableEntries = items
     .map((file, index) => ({ file, index, checksum: checksums[index] }))
@@ -273,8 +314,31 @@ export const checkAndUploadMediaBatch = async (
           assetId: result.assetId,
         };
         duplicateAssetIds.push(result.assetId);
+        const folderName =
+          options.sourceFolderByFile?.get(entry.file) ??
+          extractTopLevelSubfolderName(entry.file.webkitRelativePath, true);
+        if (folderName) {
+          duplicateFolderContext.set(result.assetId, folderName);
+        }
       } else {
         precheckedFiles.add(entry.file);
+      }
+    }
+  }
+
+  if (duplicateFolderContext.size > 0) {
+    const metadataItems = [...duplicateFolderContext].map(([assetId, folderName]) => ({
+      assetId,
+      key: LUMEN_UPLOAD_CONTEXT_METADATA_KEY,
+      value: { folderName },
+    }));
+    for (let start = 0; start < metadataItems.length; start += batchSize) {
+      try {
+        await updateBulkAssetMetadata({
+          assetMetadataBulkUpsertDto: { items: metadataItems.slice(start, start + batchSize) },
+        });
+      } catch (error) {
+        console.error('Error updating folder context for duplicate assets', error);
       }
     }
   }
@@ -297,6 +361,7 @@ export const checkAndUploadMediaBatch = async (
       isLockedAssets: options.isLockedAssets,
       silentUnsupported: true,
       precheckedFiles,
+      sourceFolderByFile: options.sourceFolderByFile,
     });
 
     for (const [offset, outcome] of uploadedOutcomes.entries()) {
@@ -347,6 +412,7 @@ type FileUploaderParams = {
   replaceAssetId?: string;
   isLockedAssets?: boolean;
   skipDuplicateCheck?: boolean;
+  sourceFolderName?: string;
   // TODO rework the asset uploader and remove this
   deviceAssetId: string;
 };
@@ -358,10 +424,12 @@ async function fileUploader({
   albumId,
   isLockedAssets = false,
   skipDuplicateCheck = false,
+  sourceFolderName,
 }: FileUploaderParams): Promise<{ assetId?: string; status: 'uploaded' | 'duplicate' | 'error' }> {
   const fileCreatedAt = new Date(assetFile.lastModified).toISOString();
   const $t = get(t);
   const wasInitiallyLoggedIn = !!authManager.authenticated;
+  const resolvedFolderName = sourceFolderName ?? extractTopLevelSubfolderName(assetFile.webkitRelativePath, true);
 
   uploadAssetsStore.markStarted(deviceAssetId);
 
@@ -374,6 +442,13 @@ async function fileUploader({
       assetData: new File([assetFile], assetFile.name),
     })) {
       formData.append(key, value);
+    }
+
+    if (resolvedFolderName) {
+      formData.append(
+        'metadata',
+        JSON.stringify([{ key: LUMEN_UPLOAD_CONTEXT_METADATA_KEY, value: { folderName: resolvedFolderName } }]),
+      );
     }
 
     if (isLockedAssets) {
@@ -422,6 +497,18 @@ async function fileUploader({
 
     if (responseData.status === AssetMediaStatus.Duplicate) {
       uploadAssetsStore.track('duplicate');
+      if (resolvedFolderName && !authManager.isSharedLink) {
+        try {
+          await updateAssetMetadata({
+            id: responseData.id,
+            assetMetadataUpsertDto: {
+              items: [{ key: LUMEN_UPLOAD_CONTEXT_METADATA_KEY, value: { folderName: resolvedFolderName } }],
+            },
+          });
+        } catch (error) {
+          console.error('Error updating folder context for duplicate asset', error);
+        }
+      }
     } else {
       uploadAssetsStore.track('success');
     }

@@ -675,8 +675,12 @@ export class TimelineManager extends VirtualScrollManager {
   }
 
   isExcluded(asset: TimelineAsset) {
+    const visibilityMismatch = this.#options.albumIds?.length
+      ? asset.visibility !== AssetVisibility.Timeline && asset.visibility !== AssetVisibility.Archive
+      : isMismatched(this.#options.visibility, asset.visibility);
+
     return (
-      isMismatched(this.#options.visibility, asset.visibility) ||
+      visibilityMismatch ||
       isMismatched(this.#options.isFavorite, asset.isFavorite) ||
       isMismatched(this.#options.isTrashed, asset.isTrashed) ||
       (this.#options.mediaType === 'image' && !asset.isImage) ||
@@ -693,10 +697,13 @@ export class TimelineManager extends VirtualScrollManager {
     if (this.#options.albumId || this.#options.personId || this.#options.timelineAlbumId) {
       return false;
     }
-    if (this.#options.userId && !this.#options.withPartners && asset.ownerId !== this.#options.userId) {
+    if (
+      this.#options.albumIds?.length &&
+      (!this.#options.includeTimeline || asset.visibility !== AssetVisibility.Timeline)
+    ) {
       return false;
     }
-    return true;
+    return !(this.#options.userId && !this.#options.withPartners) || asset.ownerId === this.#options.userId;
   }
 
   getAssetOrder() {

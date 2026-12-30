@@ -31,6 +31,7 @@
     userSettings: AlbumViewSettings;
     allowEdit?: boolean;
     showOwner?: boolean;
+    showDateRange?: boolean;
     albumGroupIds?: string[];
     empty?: Snippet;
   }
@@ -42,6 +43,7 @@
     userSettings,
     allowEdit = false,
     showOwner = false,
+    showDateRange = true,
 
     albumGroupIds = $bindable([]),
     empty,
@@ -176,10 +178,10 @@
   {#if userSettings.view === AlbumViewMode.Cover}
     <!-- Album Cards -->
     {#if albumGroupOption === AlbumGroupBy.None}
-      <AlbumCardGroup albums={groupedAlbums[0].albums} {showOwner} showDateRange showItemCount />
+      <AlbumCardGroup albums={groupedAlbums[0].albums} {showOwner} {showDateRange} showItemCount />
     {:else}
       {#each groupedAlbums as albumGroup (albumGroup.id)}
-        <AlbumCardGroup albums={albumGroup.albums} group={albumGroup} {showOwner} showDateRange showItemCount />
+        <AlbumCardGroup albums={albumGroup.albums} group={albumGroup} {showOwner} {showDateRange} showItemCount />
       {/each}
     {/if}
   {:else if userSettings.view === AlbumViewMode.List}

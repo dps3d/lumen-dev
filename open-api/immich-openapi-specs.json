@@ -16968,6 +16968,20 @@
             }
           },
           {
+            "description": "Filter or include assets belonging to any of the specified album IDs",
+            "in": "query",
+            "name": "albumIds",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
             "description": "Bounding box coordinates as west,south,east,north (WGS84)",
             "in": "query",
             "name": "bbox",
@@ -16981,6 +16995,15 @@
             "description": "Filter by GPS coordinates (true for assets with coordinates only, false for assets without)",
             "in": "query",
             "name": "hasCoordinates",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Include standard timeline assets alongside assets from albumIds",
+            "in": "query",
+            "name": "includeTimeline",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -17176,6 +17199,20 @@
             }
           },
           {
+            "description": "Filter or include assets belonging to any of the specified album IDs",
+            "in": "query",
+            "name": "albumIds",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
             "description": "Bounding box coordinates as west,south,east,north (WGS84)",
             "in": "query",
             "name": "bbox",
@@ -17189,6 +17226,15 @@
             "description": "Filter by GPS coordinates (true for assets with coordinates only, false for assets without)",
             "in": "query",
             "name": "hasCoordinates",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Include standard timeline assets alongside assets from albumIds",
+            "in": "query",
+            "name": "includeTimeline",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -20670,6 +20716,17 @@
           "lastModifiedAssetTimestamp": {
             "description": "Last modified asset timestamp",
             "format": "date-time",
+            "type": "string"
+          },
+          "lumenCategory": {
+            "description": "Automatic Lumen album category",
+            "enum": [
+              "clips",
+              "clip-game",
+              "screenshots",
+              "device",
+              "media"
+            ],
             "type": "string"
           },
           "order": {

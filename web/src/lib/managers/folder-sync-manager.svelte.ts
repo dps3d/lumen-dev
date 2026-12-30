@@ -3,12 +3,14 @@ import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { uploadManager } from '#lib/managers/upload-manager.svelte.ts';
 import {
   checkAndUploadMediaBatch,
+  extractTopLevelSubfolderName,
   isSupportedMediaFile,
   openFolderUploadDialog,
   type FileUploadOutcome,
 } from '#lib/utils/file-uploader.ts';
 import { toastManager } from '@immich/ui';
 import { t } from 'svelte-i18n';
+import { SvelteMap } from 'svelte/reactivity';
 import { get } from 'svelte/store';
 
 type PermissionStateValue = 'granted' | 'denied' | 'prompt';
@@ -509,7 +511,17 @@ class FolderSyncManager {
     let outcomes: FileUploadOutcome[] = [];
     if (pending.length > 0) {
       this.progressMessage = translate('folder_sync_uploading');
-      outcomes = await checkAndUploadMediaBatch(pending.map((item) => item.file));
+      const sourceFolderByFile = new SvelteMap<File, string>();
+      for (const item of pending) {
+        const folderName = extractTopLevelSubfolderName(item.relativePath, false);
+        if (folderName) {
+          sourceFolderByFile.set(item.file, folderName);
+        }
+      }
+      outcomes = await checkAndUploadMediaBatch(
+        pending.map((item) => item.file),
+        { sourceFolderByFile },
+      );
 
       const now = Date.now();
       const toStore: StoredSyncedFileRecord[] = [];

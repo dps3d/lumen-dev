@@ -1,9 +1,11 @@
 import {
   LUMEN_CLIPS_ALBUM_KEY,
+  LUMEN_CLIP_GAME_KEY_PREFIX,
   LUMEN_MEDIA_ALBUM_KEY,
   LUMEN_SCREENSHOTS_ALBUM_KEY,
   classifyLumenAsset,
   extractDeviceAlbumName,
+  getLumenAutoAlbumCategoryFromKey,
   resolveNeutralAlbumName,
 } from 'src/utils/lumen-categorizer.js';
 
@@ -42,14 +44,26 @@ describe('lumen-categorizer', () => {
     });
   });
 
+  describe('getLumenAutoAlbumCategoryFromKey', () => {
+    it('should map auto-album keys to categories', () => {
+      expect(getLumenAutoAlbumCategoryFromKey('clips')).toBe('clips');
+      expect(getLumenAutoAlbumCategoryFromKey('clip-game:valorant')).toBe('clip-game');
+      expect(getLumenAutoAlbumCategoryFromKey('screenshots')).toBe('screenshots');
+      expect(getLumenAutoAlbumCategoryFromKey('device:iphone 15 pro')).toBe('device');
+      expect(getLumenAutoAlbumCategoryFromKey('media')).toBe('media');
+      expect(getLumenAutoAlbumCategoryFromKey('custom')).toBeUndefined();
+    });
+  });
+
   describe('classifyLumenAsset', () => {
-    it('should use exact device name from EXIF metadata when present', () => {
+    it('should use exact device name from EXIF metadata even when uploaded from a subfolder', () => {
       const result = classifyLumenAsset({
         originalFileName: 'IMG_1234.HEIC',
         type: 'IMAGE',
         make: 'Apple',
         model: 'iPhone 15 Pro',
         locale: 'uk',
+        sourceFolderName: 'Vacation',
       });
 
       expect(result).toEqual({
@@ -59,9 +73,50 @@ describe('lumen-categorizer', () => {
       });
     });
 
-    it('should assign localized neutral default album for PC clips without device metadata', () => {
+    it('should prefer source subfolder name for PC videos without device EXIF', () => {
+      const result = classifyLumenAsset({
+        originalFileName: 'Replay 2026-12-19 17-15-00.mp4',
+        type: 'VIDEO',
+        locale: 'uk',
+        sourceFolderName: 'Counter-Strike 2',
+      });
+
+      expect(result).toEqual({
+        category: 'clips',
+        albums: [
+          {
+            key: `${LUMEN_CLIP_GAME_KEY_PREFIX}counter-strike 2`,
+            defaultName: 'Counter-Strike 2',
+            isHiddenCategory: true,
+          },
+        ],
+        hideFromTimeline: true,
+      });
+    });
+
+    it('should extract game album name from ShadowPlay clip filename when uploaded without subfolder', () => {
       const result = classifyLumenAsset({
         originalFileName: 'Counter-strike 2 2026.11.15 - 01.34.17.07.DVR.mp4',
+        type: 'VIDEO',
+        locale: 'uk',
+      });
+
+      expect(result).toEqual({
+        category: 'clips',
+        albums: [
+          {
+            key: `${LUMEN_CLIP_GAME_KEY_PREFIX}counter-strike 2`,
+            defaultName: 'Counter-strike 2',
+            isHiddenCategory: true,
+          },
+        ],
+        hideFromTimeline: true,
+      });
+    });
+
+    it('should fall back to localized generic clips album for OBS replays without subfolder', () => {
+      const result = classifyLumenAsset({
+        originalFileName: 'Replay 2026-12-19 17-15-00.mp4',
         type: 'VIDEO',
         locale: 'uk',
       });
@@ -99,11 +154,12 @@ describe('lumen-categorizer', () => {
       });
     });
 
-    it('should assign localized neutral media album for mobile-named files without EXIF device metadata', () => {
+    it('should keep mobile-named videos out of PC game clips even when uploaded from a subfolder', () => {
       const result = classifyLumenAsset({
-        originalFileName: 'IMG_20261219_195225.jpg',
-        type: 'IMAGE',
+        originalFileName: 'VID_20261219_195225.mp4',
+        type: 'VIDEO',
         locale: 'de',
+        sourceFolderName: 'PhoneBackups',
       });
 
       expect(result).toEqual({

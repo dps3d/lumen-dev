@@ -52,6 +52,7 @@ import {
 } from 'src/utils/asset.util.js';
 import { updateLockedColumns } from 'src/utils/database.js';
 import { extractTimeZone } from 'src/utils/date.js';
+import { LUMEN_UPLOAD_CONTEXT_METADATA_KEY } from 'src/utils/lumen-categorizer.js';
 import { batched, findOrFail } from 'src/utils/misc.js';
 import { transformOcrBoundingBox } from 'src/utils/transform.js';
 
@@ -464,7 +465,16 @@ export class AssetService extends BaseService {
       uniqueKeys.add(key);
     }
 
-    return this.assetRepository.upsertBulkMetadata(dto.items);
+    const updated = await this.assetRepository.upsertBulkMetadata(dto.items);
+    const contextAssetIds = [
+      ...new Set(dto.items.filter((item) => item.key === LUMEN_UPLOAD_CONTEXT_METADATA_KEY).map((item) => item.assetId)),
+    ];
+    if (contextAssetIds.length > 0) {
+      await this.jobRepository.queueAll(
+        contextAssetIds.map((id) => ({ name: JobName.AssetExtractMetadata, data: { id, source: 'upload' } })),
+      );
+    }
+    return updated;
   }
 
   async upsertMetadata(auth: AuthDto, id: string, dto: AssetMetadataUpsertDto): Promise<AssetMetadataResponseDto[]> {
@@ -479,7 +489,11 @@ export class AssetService extends BaseService {
       uniqueKeys.add(key);
     }
 
-    return this.assetRepository.upsertMetadata(id, dto.items);
+    const updated = await this.assetRepository.upsertMetadata(id, dto.items);
+    if (dto.items.some((item) => item.key === LUMEN_UPLOAD_CONTEXT_METADATA_KEY)) {
+      await this.jobRepository.queue({ name: JobName.AssetExtractMetadata, data: { id, source: 'upload' } });
+    }
+    return updated;
   }
 
   async getMetadataByKey(auth: AuthDto, id: string, key: string): Promise<AssetMetadataResponseDto> {

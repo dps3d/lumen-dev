@@ -171,11 +171,7 @@
                 <Icon icon={mdiCheck} size="0.9em" />
               </button>
 
-              <button
-                type="button"
-                class="min-w-0 flex-1 text-start"
-                onclick={() => onSelectSingleTrack(item.trackIndex)}
-              >
+              <button type="button" class="min-w-0 flex-1 text-start" onclick={() => onToggleTrack(item.trackIndex)}>
                 <div class="truncate text-sm font-medium text-white">{item.title}</div>
                 {#if item.meta}
                   <div class="truncate text-xs text-white/60">{item.meta}</div>

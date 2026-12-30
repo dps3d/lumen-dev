@@ -23,7 +23,15 @@ import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
 import { addAssets, removeAssets } from 'src/utils/asset.util.js';
 import { asDateTimeString } from 'src/utils/date.js';
-import { LumenAutoAlbumTarget, classifyLumenAsset } from 'src/utils/lumen-categorizer.js';
+import {
+  LUMEN_CLIPS_ALBUM_KEY,
+  LUMEN_CLIP_GAME_KEY_PREFIX,
+  LUMEN_UPLOAD_CONTEXT_METADATA_KEY,
+  LumenAutoAlbumCategory,
+  LumenAutoAlbumTarget,
+  classifyLumenAsset,
+  getLumenAutoAlbumCategoryFromKey,
+} from 'src/utils/lumen-categorizer.js';
 import { findOrFail } from 'src/utils/misc.js';
 import { getPreferences } from 'src/utils/preferences.js';
 
@@ -64,18 +72,19 @@ export class AlbumService extends BaseService {
       return [];
     }
 
-    // Get asset count for each album. Then map the result to an object:
-    // { [albumId]: assetCount }
     const results = await this.albumRepository.getMetadataForIds(albums.map((album) => album.id));
     const albumMetadata: Record<string, AlbumAssetCount> = {};
     for (const metadata of results) {
       albumMetadata[metadata.albumId] = metadata;
     }
 
+    const autoAlbumCategories = await this.getOwnerAutoAlbumCategories(ownerId);
+
     return albums.map((album) => ({
       ...mapAlbum(album),
       sharedLinks: undefined,
       ...mapAlbumMetadata(albumMetadata[album.id]),
+      lumenCategory: autoAlbumCategories.get(album.id),
     }));
   }
 
@@ -87,11 +96,13 @@ export class AlbumService extends BaseService {
     const hasSharedUsers = album.albumUsers && album.albumUsers.length > 1;
     const hasSharedLink = album.sharedLinks && album.sharedLinks.length > 0;
     const isShared = hasSharedUsers || hasSharedLink;
+    const autoAlbumCategories = await this.getOwnerAutoAlbumCategories(auth.user.id);
 
     return {
       ...(await this.mapWithMetadata(album, auth)),
       contributorCounts:
         isShared && !auth.sharedLink ? await this.albumRepository.getContributorCounts(album.id) : undefined,
+      lumenCategory: autoAlbumCategories.get(album.id),
     };
   }
 
@@ -394,6 +405,23 @@ export class AlbumService extends BaseService {
   private autoAlbumLocks = new Map<string, Promise<MapAlbumDto>>();
   private autoAlbumMapWriteLock: Promise<void> = Promise.resolve();
 
+  private async getOwnerAutoAlbumCategories(ownerId: string): Promise<Map<string, LumenAutoAlbumCategory>> {
+    const map = await this.systemMetadataRepository.get(SystemMetadataKey.LumenAutoAlbums);
+    const ownerMap = map?.[ownerId];
+    const categories = new Map<string, LumenAutoAlbumCategory>();
+    if (!ownerMap) {
+      return categories;
+    }
+
+    for (const [key, albumId] of Object.entries(ownerMap)) {
+      const category = getLumenAutoAlbumCategoryFromKey(key);
+      if (category && albumId) {
+        categories.set(albumId, category);
+      }
+    }
+    return categories;
+  }
+
   private async getMappedAutoAlbumId(ownerId: string, key: string): Promise<string | undefined> {
     const map = await this.systemMetadataRepository.get(SystemMetadataKey.LumenAutoAlbums);
     return map?.[ownerId]?.[key];
@@ -441,13 +469,15 @@ export class AlbumService extends BaseService {
       }
     }
 
-    if (affectedUsers.size > 0) {
-      this.resourceRepository.send({
-        userIds: [...affectedUsers],
-        changed: [Resource.albums(), Resource.albumStatistics(), Resource.assets(), Resource.assetStatistics()],
-      });
-      this.logger.log(`Lumen auto-album bootstrap sync updated assets for ${affectedUsers.size} user(s)`);
+    if (affectedUsers.size === 0) {
+      return;
     }
+
+    this.resourceRepository.send({
+      userIds: [...affectedUsers],
+      changed: [Resource.albums(), Resource.albumStatistics(), Resource.assets(), Resource.assetStatistics()],
+    });
+    this.logger.log(`Lumen auto-album bootstrap sync updated assets for ${affectedUsers.size} user(s)`);
   }
 
   private async ensureOwnedAutoAlbum(
@@ -507,12 +537,17 @@ export class AlbumService extends BaseService {
       return null;
     }
 
+    const uploadContext = await this.assetRepository.getMetadataByKey(assetId, LUMEN_UPLOAD_CONTEXT_METADATA_KEY);
+    const rawFolderName = uploadContext?.value?.folderName;
+    const sourceFolderName = typeof rawFolderName === 'string' ? rawFolderName : null;
+
     const classification = classifyLumenAsset({
       originalFileName: asset.originalFileName,
       type: asset.type,
       make: asset.exifInfo?.make,
       model: asset.exifInfo?.model,
       locale: process.env.LUMEN_DEFAULT_LOCALE || process.env.LC_ALL || process.env.LANG,
+      sourceFolderName,
     });
 
     if (classification.albums.length === 0) {
@@ -521,24 +556,41 @@ export class AlbumService extends BaseService {
 
     const changedAlbumIds: string[] = [];
     let addedToHiddenCategory = false;
+    let hasSpecificClipGameAlbum = false;
 
     for (const target of classification.albums) {
+      if (target.key.startsWith(LUMEN_CLIP_GAME_KEY_PREFIX)) {
+        hasSpecificClipGameAlbum = true;
+      }
       const album = await this.ensureOwnedAutoAlbum(asset.ownerId, target, asset.id);
       const existingIds = await this.albumRepository.getAssetIds(album.id, [asset.id]);
-      if (!existingIds.has(asset.id)) {
-        await this.albumRepository.addAssetIds(album.id, [asset.id]);
-        await this.albumRepository.update(
-          album.id,
-          {
-            id: album.id,
-            updatedAt: new Date(),
-            albumThumbnailAssetId: album.albumThumbnailAssetId ?? asset.id,
-          },
-          asset.ownerId,
-        );
-        changedAlbumIds.push(album.id);
-        if (target.isHiddenCategory) {
-          addedToHiddenCategory = true;
+      if (existingIds.has(asset.id)) {
+        continue;
+      }
+
+      await this.albumRepository.addAssetIds(album.id, [asset.id]);
+      await this.albumRepository.update(
+        album.id,
+        {
+          id: album.id,
+          updatedAt: new Date(),
+          albumThumbnailAssetId: album.albumThumbnailAssetId ?? asset.id,
+        },
+        asset.ownerId,
+      );
+      changedAlbumIds.push(album.id);
+      if (target.isHiddenCategory) {
+        addedToHiddenCategory = true;
+      }
+    }
+
+    if (hasSpecificClipGameAlbum) {
+      const genericClipsAlbumId = await this.getMappedAutoAlbumId(asset.ownerId, LUMEN_CLIPS_ALBUM_KEY);
+      if (genericClipsAlbumId) {
+        const inGenericClips = await this.albumRepository.getAssetIds(genericClipsAlbumId, [asset.id]);
+        if (inGenericClips.has(asset.id)) {
+          await this.albumRepository.removeAssetIds(genericClipsAlbumId, [asset.id]);
+          changedAlbumIds.push(genericClipsAlbumId);
         }
       }
     }

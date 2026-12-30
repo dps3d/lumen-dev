@@ -93,6 +93,10 @@ export const AlbumResponseSchema = z
     isActivityEnabled: z.boolean().describe('Activity feed enabled'),
     order: AssetOrderSchema.optional(),
     contributorCounts: z.array(ContributorCountResponseSchema).optional(),
+    lumenCategory: z
+      .enum(['clips', 'clip-game', 'screenshots', 'device', 'media'])
+      .optional()
+      .describe('Automatic Lumen album category'),
   })
   .meta({ id: 'AlbumResponseDto' });
 

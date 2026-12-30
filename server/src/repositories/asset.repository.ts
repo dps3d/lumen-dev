@@ -83,6 +83,8 @@ interface AssetBuilderOptions {
   isTrashed?: boolean;
   isDuplicate?: boolean;
   albumId?: string;
+  albumIds?: string[];
+  includeTimeline?: boolean;
   tagId?: string;
   personId?: string;
   userIds?: string[];
@@ -783,8 +785,31 @@ export class AssetRepository {
 
             return withBoundingBox(withBoundingCircle, bbox);
           })
-          .$if(options.visibility === undefined, withDefaultVisibility)
-          .$if(!!options.visibility, (qb) => qb.where('asset.visibility', '=', options.visibility!))
+          .$if(options.visibility === undefined && !options.albumIds?.length, withDefaultVisibility)
+          .$if(!!options.visibility && !options.albumIds?.length, (qb) =>
+            qb.where('asset.visibility', '=', options.visibility!),
+          )
+          .$if(!!options.albumIds?.length, (qb) =>
+            qb.where((eb) => {
+              const inSelectedAlbums = eb.exists(
+                eb
+                  .selectFrom('album_asset')
+                  .whereRef('album_asset.assetId', '=', 'asset.id')
+                  .where('album_asset.albumId', '=', anyUuid(options.albumIds!)),
+              );
+              const allowedAlbumAsset = eb.and([
+                eb('asset.visibility', 'in', [sql.lit(AssetVisibility.Archive), sql.lit(AssetVisibility.Timeline)]),
+                inSelectedAlbums,
+              ]);
+              if (options.includeTimeline) {
+                return eb.or([
+                  eb('asset.visibility', '=', options.visibility ?? AssetVisibility.Timeline),
+                  allowedAlbumAsset,
+                ]);
+              }
+              return allowedAlbumAsset;
+            }),
+          )
           .$if(!!options.albumId, (qb) =>
             qb
               .innerJoin('album_asset', 'asset.id', 'album_asset.assetId')
@@ -800,9 +825,22 @@ export class AssetRepository {
           )
           .$if(!!options.userIds, (qb) =>
             qb.where((eb) => {
-              // TODO this should become a shared `hasAccess` style helper once implement sharing in more places
               const isOwner = eb('asset.ownerId', '=', anyUuid(options.userIds!));
-              return options.personId ? eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')]) : isOwner;
+              if (options.personId) {
+                return eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')]);
+              }
+              if (options.albumIds?.length) {
+                return eb.or([
+                  isOwner,
+                  eb.exists(
+                    eb
+                      .selectFrom('album_asset')
+                      .whereRef('album_asset.assetId', '=', 'asset.id')
+                      .where('album_asset.albumId', '=', anyUuid(options.albumIds!)),
+                  ),
+                ]);
+              }
+              return isOwner;
             }),
           )
           .$if(options.isFavorite !== undefined, (qb) => qb.where('asset.isFavorite', '=', options.isFavorite!))
@@ -864,8 +902,31 @@ export class AssetRepository {
           .$if(!isMetadataHidden(auth), (qb) => qb.select(['asset_exif.city', 'asset_exif.country']))
           .$if(!!options.withCoordinates, (qb) => qb.select(['asset_exif.latitude', 'asset_exif.longitude']))
           .where('asset.deletedAt', options.isTrashed ? 'is not' : 'is', null)
-          .$if(options.visibility === undefined, withDefaultVisibility)
-          .$if(!!options.visibility, (qb) => qb.where('asset.visibility', '=', options.visibility!))
+          .$if(options.visibility === undefined && !options.albumIds?.length, withDefaultVisibility)
+          .$if(!!options.visibility && !options.albumIds?.length, (qb) =>
+            qb.where('asset.visibility', '=', options.visibility!),
+          )
+          .$if(!!options.albumIds?.length, (qb) =>
+            qb.where((eb) => {
+              const inSelectedAlbums = eb.exists(
+                eb
+                  .selectFrom('album_asset')
+                  .whereRef('album_asset.assetId', '=', 'asset.id')
+                  .where('album_asset.albumId', '=', anyUuid(options.albumIds!)),
+              );
+              const allowedAlbumAsset = eb.and([
+                eb('asset.visibility', 'in', [sql.lit(AssetVisibility.Archive), sql.lit(AssetVisibility.Timeline)]),
+                inSelectedAlbums,
+              ]);
+              if (options.includeTimeline) {
+                return eb.or([
+                  eb('asset.visibility', '=', options.visibility ?? AssetVisibility.Timeline),
+                  allowedAlbumAsset,
+                ]);
+              }
+              return allowedAlbumAsset;
+            }),
+          )
           .$if(!!options.bbox, (qb) => {
             const bbox = options.bbox!;
             const circle = getBoundingCircle(bbox);
@@ -900,7 +961,21 @@ export class AssetRepository {
           .$if(!!options.userIds, (qb) =>
             qb.where((eb) => {
               const isOwner = eb('asset.ownerId', '=', anyUuid(options.userIds!));
-              return options.personId ? eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')]) : isOwner;
+              if (options.personId) {
+                return eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')]);
+              }
+              if (options.albumIds?.length) {
+                return eb.or([
+                  isOwner,
+                  eb.exists(
+                    eb
+                      .selectFrom('album_asset')
+                      .whereRef('album_asset.assetId', '=', 'asset.id')
+                      .where('album_asset.albumId', '=', anyUuid(options.albumIds!)),
+                  ),
+                ]);
+              }
+              return isOwner;
             }),
           )
           .$if(options.isFavorite !== undefined, (qb) => qb.where('asset.isFavorite', '=', options.isFavorite!))

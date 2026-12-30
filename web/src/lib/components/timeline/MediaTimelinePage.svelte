@@ -6,6 +6,7 @@
   import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
   import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
   import Timeline from '#lib/components/timeline/Timeline.svelte';
+  import TimelineFolderFilter from '#lib/components/timeline/TimelineFolderFilter.svelte';
   import DeleteAssetsAction from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
   import LinkLivePhotoAction from '#lib/components/timeline/actions/LinkLivePhotoAction.svelte';
@@ -14,7 +15,9 @@
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { memoryManager } from '#lib/managers/memory-manager.svelte.ts';
+  import { timelineFilterManager } from '#lib/managers/timeline-filter-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+  import { getAllAlbumsQuery } from '#lib/queries/album.query.ts';
   import { createQuery } from '#lib/queries/client.ts';
   import { searchMemoriesQuery } from '#lib/queries/memory.query.ts';
   import { Route } from '#lib/route.ts';
@@ -26,8 +29,7 @@
   import { openFileUploadDialog } from '#lib/utils/file-uploader.ts';
   import { getAltText } from '#lib/utils/thumbnail-util.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
-  import { AssetVisibility } from '@immich/sdk';
-  import { ActionButton, CommandPaletteDefaultProvider, ImageCarousel } from '@immich/ui';
+  import { ActionButton, Button, CommandPaletteDefaultProvider, ImageCarousel } from '@immich/ui';
   import { mdiDotsVertical } from '@mdi/js';
   import { DateTime } from 'luxon';
   import { t } from 'svelte-i18n';
@@ -41,12 +43,10 @@
   let { mediaType = undefined, showMemories = true, emptyText = undefined }: Props = $props();
 
   let timelineManager = $state<TimelineManager>() as TimelineManager;
-  const options = $derived({
-    visibility: AssetVisibility.Timeline,
-    withStacked: true,
-    withPartners: true,
-    mediaType,
-  });
+  const albumsQuery = createQuery(() => getAllAlbumsQuery());
+  const availableAlbums = $derived(albumsQuery.data ?? []);
+  const resolvedFilter = $derived(timelineFilterManager.resolve(availableAlbums, mediaType));
+  const options = $derived(resolvedFilter.options);
 
   let selectedAssets = $derived(assetMultiSelectManager.assets);
   let isLinkActionAvailable = $derived.by(() => {
@@ -93,22 +93,39 @@
 </script>
 
 <UserPageLayout hideNavbar={assetMultiSelectManager.selectionActive} scrollbar={false}>
-  <Timeline enableRouting={true} bind:timelineManager {options} assetInteraction={assetMultiSelectManager} withStacked>
-    {#if showMemories && authManager.preferences.memories.enabled && !lumenUiStore.isCinema}
-      <ImageCarousel {items}>
-        {#snippet child(item)}
-          <MemoryCard {item} />
-        {/snippet}
-      </ImageCarousel>
-    {/if}
-    {#snippet empty()}
-      <EmptyPlaceholder
-        text={emptyText ?? $t('no_assets_message')}
-        onClick={() => openFileUploadDialog()}
-        class="mx-auto mt-10"
-      />
-    {/snippet}
-  </Timeline>
+  {#if resolvedFilter.isEmptySelection}
+    <TimelineFolderFilter albums={availableAlbums} />
+    <div class="mt-16 flex flex-col items-center justify-center gap-4 px-4 text-center">
+      <p class="text-base text-gray-600 dark:text-immich-dark-fg">{$t('lumen_timeline_filter_empty')}</p>
+      <Button size="small" onclick={() => timelineFilterManager.reset()}>
+        {$t('lumen_timeline_filter_reset')}
+      </Button>
+    </div>
+  {:else}
+    <Timeline
+      enableRouting={true}
+      bind:timelineManager
+      {options}
+      assetInteraction={assetMultiSelectManager}
+      withStacked
+    >
+      <TimelineFolderFilter albums={availableAlbums} />
+      {#if showMemories && authManager.preferences.memories.enabled && !lumenUiStore.isCinema}
+        <ImageCarousel {items}>
+          {#snippet child(item)}
+            <MemoryCard {item} />
+          {/snippet}
+        </ImageCarousel>
+      {/if}
+      {#snippet empty()}
+        <EmptyPlaceholder
+          text={emptyText ?? $t('no_assets_message')}
+          onClick={() => openFileUploadDialog()}
+          class="mx-auto mt-10"
+        />
+      {/snippet}
+    </Timeline>
+  {/if}
 </UserPageLayout>
 
 {#if assetMultiSelectManager.selectionActive}

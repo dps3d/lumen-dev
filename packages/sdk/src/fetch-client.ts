@@ -931,6 +931,8 @@ export type AlbumResponseDto = {
     isActivityEnabled: boolean;
     /** Last modified asset timestamp */
     lastModifiedAssetTimestamp?: string;
+    /** Automatic Lumen album category */
+    lumenCategory?: LumenCategory;
     order?: AssetOrder;
     /** Is shared album */
     shared: boolean;
@@ -7830,10 +7832,12 @@ export function tagAssets({ id, bulkIdsDto }: {
 /**
  * Get time bucket
  */
-export function getTimeBucket({ albumId, bbox, hasCoordinates, isFavorite, isTrashed, key, order, orderBy, personId, slug, tagId, timeBucket, userId, visibility, withCoordinates, withPartners, withStacked }: {
+export function getTimeBucket({ albumId, albumIds, bbox, hasCoordinates, includeTimeline, isFavorite, isTrashed, key, order, orderBy, personId, slug, tagId, timeBucket, userId, visibility, withCoordinates, withPartners, withStacked }: {
     albumId?: string;
+    albumIds?: string[];
     bbox?: string;
     hasCoordinates?: boolean;
+    includeTimeline?: boolean;
     isFavorite?: boolean;
     isTrashed?: boolean;
     key?: string;
@@ -7854,8 +7858,10 @@ export function getTimeBucket({ albumId, bbox, hasCoordinates, isFavorite, isTra
         data: TimeBucketAssetResponseDto;
     }>(`/timeline/bucket${QS.query(QS.explode({
         albumId,
+        albumIds,
         bbox,
         hasCoordinates,
+        includeTimeline,
         isFavorite,
         isTrashed,
         key,
@@ -7877,10 +7883,12 @@ export function getTimeBucket({ albumId, bbox, hasCoordinates, isFavorite, isTra
 /**
  * Get time buckets
  */
-export function getTimeBuckets({ albumId, bbox, hasCoordinates, isFavorite, isTrashed, key, order, orderBy, personId, slug, tagId, userId, visibility, withCoordinates, withPartners, withStacked }: {
+export function getTimeBuckets({ albumId, albumIds, bbox, hasCoordinates, includeTimeline, isFavorite, isTrashed, key, order, orderBy, personId, slug, tagId, userId, visibility, withCoordinates, withPartners, withStacked }: {
     albumId?: string;
+    albumIds?: string[];
     bbox?: string;
     hasCoordinates?: boolean;
+    includeTimeline?: boolean;
     isFavorite?: boolean;
     isTrashed?: boolean;
     key?: string;
@@ -7900,8 +7908,10 @@ export function getTimeBuckets({ albumId, bbox, hasCoordinates, isFavorite, isTr
         data: TimeBucketsResponseDto[];
     }>(`/timeline/buckets${QS.query(QS.explode({
         albumId,
+        albumIds,
         bbox,
         hasCoordinates,
+        includeTimeline,
         isFavorite,
         isTrashed,
         key,
@@ -8480,6 +8490,13 @@ export enum AlbumUserRole {
     Editor = "editor",
     Owner = "owner",
     Viewer = "viewer"
+}
+export enum LumenCategory {
+    Clips = "clips",
+    ClipGame = "clip-game",
+    Screenshots = "screenshots",
+    Device = "device",
+    Media = "media"
 }
 export enum BulkIdErrorReason {
     Duplicate = "duplicate",

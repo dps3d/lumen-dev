@@ -47,6 +47,49 @@ describe(TimelineService.name, () => {
         authStub.admin,
       );
     });
+
+    it('should check album read access and keep userIds when albumIds and includeTimeline are set', async () => {
+      mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set(['album-1', 'album-2']));
+      mocks.asset.getTimeBuckets.mockResolvedValue([{ timeBucket: 'bucket', count: 2 }]);
+
+      await sut.getTimeBuckets(authStub.admin, {
+        albumIds: ['album-1', 'album-2'],
+        includeTimeline: true,
+        visibility: AssetVisibility.Timeline,
+      });
+
+      expect(mocks.access.album.checkOwnerAccess).toHaveBeenCalledWith(
+        authStub.admin.user.id,
+        new Set(['album-1', 'album-2']),
+      );
+      expect(mocks.asset.getTimeBuckets).toHaveBeenCalledWith(
+        {
+          userIds: [authStub.admin.user.id],
+          albumIds: ['album-1', 'album-2'],
+          includeTimeline: true,
+          visibility: AssetVisibility.Timeline,
+        },
+        authStub.admin,
+      );
+    });
+
+    it('should check album read access and omit userIds when filtering exclusively by albumIds', async () => {
+      mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set(['album-1']));
+      mocks.asset.getTimeBuckets.mockResolvedValue([{ timeBucket: 'bucket', count: 1 }]);
+
+      await sut.getTimeBuckets(authStub.admin, {
+        albumIds: ['album-1'],
+        includeTimeline: false,
+      });
+
+      expect(mocks.asset.getTimeBuckets).toHaveBeenCalledWith(
+        {
+          albumIds: ['album-1'],
+          includeTimeline: false,
+        },
+        authStub.admin,
+      );
+    });
   });
 
   describe('getTimeBucket', () => {

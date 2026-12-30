@@ -944,6 +944,65 @@ describe(AssetMediaService.name, () => {
       ]);
     });
 
+    it('should prefer container order over bitrate when multiple streams share default disposition', async () => {
+      const asset = AssetFactory.create({ type: AssetType.Video, originalPath: '/original/gameplay.mp4' });
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValue(asset);
+      mocks.media.probe.mockResolvedValue({
+        format: { duration: 10, bitrate: 5000, isFragmented: false },
+        videoStreams: [],
+        audioStreams: [
+          {
+            index: 2,
+            codecName: 'aac',
+            profile: null,
+            bitrate: 256_000,
+            channels: 2,
+            channelLayout: 'stereo',
+            sampleRate: 48_000,
+            language: 'ukr',
+            title: 'Microphone',
+            isDefault: true,
+          },
+          {
+            index: 1,
+            codecName: 'aac',
+            profile: null,
+            bitrate: 192_000,
+            channels: 2,
+            channelLayout: 'stereo',
+            sampleRate: 48_000,
+            language: 'eng',
+            title: 'System',
+            isDefault: true,
+          },
+        ],
+      });
+
+      await expect(sut.getVideoAudioTracks(authStub.admin, asset.id)).resolves.toEqual([
+        {
+          trackIndex: 0,
+          streamIndex: 1,
+          codec: 'aac',
+          channels: 2,
+          channelLayout: 'stereo',
+          language: 'eng',
+          title: 'System',
+          isDefault: true,
+        },
+        {
+          trackIndex: 1,
+          streamIndex: 2,
+          codec: 'aac',
+          channels: 2,
+          channelLayout: 'stereo',
+          language: 'ukr',
+          title: 'Microphone',
+          isDefault: false,
+        },
+      ]);
+    });
+
     it('should throw NotFoundException when asset is missing or not a video', async () => {
       const asset = AssetFactory.create({ type: AssetType.Image });
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));

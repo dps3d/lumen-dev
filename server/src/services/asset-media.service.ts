@@ -357,8 +357,8 @@ export class AssetMediaService extends BaseService {
     }
 
     const audioStreams = await this.getProbedAudioStreams(asset);
-    const primaryStreamIndex = audioStreams[0]?.index;
     const sortedStreams = [...audioStreams].sort((a, b) => a.index - b.index);
+    const primaryStreamIndex = (sortedStreams.find((stream) => stream.isDefault) ?? sortedStreams[0])?.index;
     const hideMetadata = isMetadataHidden(auth);
 
     return sortedStreams.map((stream, trackIndex) => ({

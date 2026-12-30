@@ -49,9 +49,13 @@ export class TimelineService extends BaseService {
       requireElevatedPermission(auth);
     }
 
+    if (dto.albumIds?.length) {
+      await this.requireAccess({ auth, permission: Permission.AlbumRead, ids: dto.albumIds });
+    }
+
     if (dto.albumId) {
       await this.requireAccess({ auth, permission: Permission.AlbumRead, ids: [dto.albumId] });
-    } else {
+    } else if (!dto.albumIds?.length || dto.includeTimeline) {
       dto.userId ||= auth.user.id;
     }
 

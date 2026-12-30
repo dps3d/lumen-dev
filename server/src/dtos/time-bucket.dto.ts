@@ -2,12 +2,18 @@ import { createZodDto } from '@immich/nestjs-standard-schema/zod';
 import z from 'zod';
 import { BBoxSchema } from 'src/dtos/bbox.dto.js';
 import { AssetOrderBySchema, AssetOrderSchema, AssetVisibilitySchema } from 'src/enum.js';
-import { stringToBool } from 'src/validation.js';
+import { queryParamArray, stringToBool } from 'src/validation.js';
 
 const TimeBucketQueryBaseSchema = z
   .object({
     userId: z.uuidv4().optional().describe('Filter assets by specific user ID'),
     albumId: z.uuidv4().optional().describe('Filter assets belonging to a specific album'),
+    albumIds: queryParamArray(z.uuidv4())
+      .optional()
+      .describe('Filter or include assets belonging to any of the specified album IDs'),
+    includeTimeline: stringToBool
+      .optional()
+      .describe('Include standard timeline assets alongside assets from albumIds'),
     personId: z.uuidv4().optional().describe('Filter assets containing a specific person (face recognition)'),
     tagId: z.uuidv4().optional().describe('Filter assets with a specific tag'),
     isFavorite: stringToBool
