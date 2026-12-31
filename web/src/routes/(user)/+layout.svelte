@@ -153,11 +153,17 @@
     const asset = page.url.searchParams.get('at');
     assetViewerManager.gridScrollTarget = { at: asset };
   });
+  const keepBackgroundVisible = $derived(
+    assetViewerManager.isViewing && lumenUiStore.isStudio && lumenUiStore.popupViewerEnabled,
+  );
 </script>
 
 <svelte:window onkeydown={onWindowKeyDown} onmousemove={onWindowMouseMove} />
 
-<div class:display-none={assetViewerManager.isViewing}>
+<div
+  class:display-none={assetViewerManager.isViewing && !keepBackgroundVisible}
+  inert={keepBackgroundVisible ? true : undefined}
+>
   {#if hasPersistentShell}
     <header
       class:hidden={userLayoutStore.hideNavbar}

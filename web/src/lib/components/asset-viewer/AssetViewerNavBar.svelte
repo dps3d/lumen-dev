@@ -19,7 +19,14 @@
     type StackResponseDto,
   } from '@immich/sdk';
   import { ActionButton, CommandPaletteDefaultProvider, Tooltip, type ActionItem } from '@immich/ui';
-  import { mdiArrowLeft, mdiArrowRight, mdiDotsVertical, mdiVideoOutline } from '@mdi/js';
+  import {
+    mdiArrowLeft,
+    mdiArrowRight,
+    mdiDotsVertical,
+    mdiFullscreen,
+    mdiFullscreenExit,
+    mdiVideoOutline,
+  } from '@mdi/js';
   import { t } from 'svelte-i18n';
 
   interface Props {
@@ -30,6 +37,10 @@
     onClose?: () => void;
     isPlayingOriginalVideo: boolean;
     setPlayOriginalVideo: (value: boolean) => void;
+    compact?: boolean;
+    showPopupToggle?: boolean;
+    isPopupExpanded?: boolean;
+    onTogglePopupExpand?: () => void;
   }
 
   let {
@@ -40,6 +51,10 @@
     onClose,
     isPlayingOriginalVideo = false,
     setPlayOriginalVideo,
+    compact = false,
+    showPopupToggle = false,
+    isPopupExpanded = false,
+    onTogglePopupExpand,
   }: Props = $props();
 
   const isOwner = $derived(authManager.authenticated && asset.ownerId === authManager.user.id);
@@ -61,17 +76,35 @@
     onAction: () => setPlayOriginalVideo(!isPlayingOriginalVideo),
   });
 
+  const TogglePopupFullscreen: ActionItem = $derived({
+    title: isPopupExpanded ? $t('lumen_collapse_to_popup') : $t('lumen_expand_fullscreen'),
+    icon: isPopupExpanded ? mdiFullscreenExit : mdiFullscreen,
+    $if: () => !!showPopupToggle && !!onTogglePopupExpand,
+    onAction: () => onTogglePopupExpand?.(),
+  });
+
   const Actions = $derived(getAssetActions($t, { ...asset, stackPrimaryAssetId: stack?.primaryAssetId }, album));
   const StackActions = $derived(getStackActions($t, stack, asset));
   const sharedLink = getSharedLink();
 </script>
 
-<CommandPaletteDefaultProvider name={$t('assets')} actions={withoutIcons([Close, Cast, ...Object.values(Actions)])} />
+<CommandPaletteDefaultProvider
+  name={$t('assets')}
+  actions={withoutIcons([Close, Cast, TogglePopupFullscreen, ...Object.values(Actions)])}
+/>
 
 <div
-  class="relative isolate flex h-16 place-items-center justify-between px-3 drop-shadow-[0_0_1px_rgba(0,0,0,0.4)] transition-transform duration-200"
+  class={[
+    'relative isolate flex place-items-center justify-between drop-shadow-[0_0_1px_rgba(0,0,0,0.4)] transition-transform duration-200',
+    compact ? 'h-14 px-2.5' : 'h-16 px-3',
+  ]}
 >
-  <div class="pointer-events-none absolute inset-x-0 top-0 -z-10 h-24 bg-black/40 mask-smoothstep-to-bottom"></div>
+  <div
+    class={[
+      'pointer-events-none absolute inset-x-0 top-0 -z-10 bg-black/40 mask-smoothstep-to-bottom',
+      compact ? 'h-20' : 'h-24',
+    ]}
+  ></div>
   <div class="dark">
     <ActionButton action={Close} />
   </div>
@@ -94,6 +127,7 @@
     <ActionButton action={Actions.Offline} />
     <ActionButton action={Actions.ZoomIn} />
     <ActionButton action={Actions.ZoomOut} />
+    <ActionButton action={TogglePopupFullscreen} />
     <ActionButton action={Actions.PlayMotionPhoto} />
     <ActionButton action={Actions.StopMotionPhoto} />
     <ActionButton action={Actions.Copy} />

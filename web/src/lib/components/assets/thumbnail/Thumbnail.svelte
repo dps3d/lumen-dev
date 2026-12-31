@@ -1,10 +1,11 @@
 <script lang="ts">
   import Thumbhash from '#lib/components/Thumbhash.svelte';
   import { ProjectionType } from '#lib/constants.ts';
+  import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
-  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
   import { lumenUiStore } from '#lib/stores/lumen-ui.svelte.ts';
+  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
   import { locale, playVideoThumbnailOnHover } from '#lib/stores/preferences.store.ts';
   import { getAssetMediaUrl, getAssetPlaybackUrl } from '#lib/utils.ts';
   import { moveFocus } from '#lib/utils/focus-util.ts';
@@ -93,11 +94,18 @@
     }
   };
 
+  const captureOriginRect = () => {
+    if (element) {
+      assetViewerManager.setOriginRect(asset.id, element.getBoundingClientRect());
+    }
+  };
+
   const callClickHandlers = () => {
     if (selected) {
       onIconClickedHandler();
       return;
     }
+    captureOriginRect();
     onClick?.($state.snapshot(asset));
   };
 
@@ -426,6 +434,7 @@
         onclick={(e) => {
           e.stopPropagation();
           e.preventDefault();
+          captureOriginRect();
           onPreview?.($state.snapshot(asset));
         }}
         class="absolute inset-e-1 bottom-1 z-2 rounded-full bg-black/25 p-1.5 transition-colors hover:bg-black/50 focus:outline-none"

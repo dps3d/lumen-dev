@@ -7,9 +7,10 @@
 
   interface Props {
     onPreviousAsset: () => void;
+    outer?: boolean;
   }
 
-  let { onPreviousAsset }: Props = $props();
+  let { onPreviousAsset, outer = false }: Props = $props();
 </script>
 
 <svelte:window
@@ -19,6 +20,6 @@
   ])}
 />
 
-<NavigationArea onClick={onPreviousAsset} label={$t('view_previous_asset')}>
+<NavigationArea onClick={onPreviousAsset} label={$t('view_previous_asset')} {outer}>
   <Icon icon={languageManager.rtl ? mdiChevronRight : mdiChevronLeft} size="36" aria-hidden />
 </NavigationArea>

@@ -283,6 +283,11 @@
         initialLoadWasAssetViewer = isAssetViewerPage && !hasNavigatedToOrFromAssetViewer;
       }
 
+      if (isAssetViewerPage) {
+        invisible = false;
+        return;
+      }
+
       void scrollAfterNavigate();
     });
   });

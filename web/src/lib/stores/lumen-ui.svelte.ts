@@ -1,6 +1,6 @@
-import { browser } from '$app/env';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { sidebarStore } from '#lib/stores/sidebar.svelte.ts';
+import { browser } from '$app/env';
 
 export type LumenUiMode = 'studio' | 'cinema';
 
@@ -8,6 +8,7 @@ const MODE_STORAGE_KEY = 'lumen-ui-mode';
 const INSPECTOR_STORAGE_KEY = 'lumen-inspector-open';
 const STUDIO_SIDEBAR_STORAGE_KEY = 'lumen-studio-sidebar-open';
 const MODE_ANIMATION_STORAGE_KEY = 'lumen-mode-animation';
+const POPUP_VIEWER_STORAGE_KEY = 'lumen-popup-viewer';
 
 const safeGetStorage = (key: string): string | null => {
   if (!browser) {
@@ -37,6 +38,7 @@ class LumenUiStore {
   studioSidebarOpen = $state(true);
   cinemaSidebarOpen = $state(false);
   modeAnimationEnabled = $state(true);
+  popupViewerEnabled = $state(true);
   hoveredAssetId = $state<string | null>(null);
   lastInspectedAssetId = $state<string | null>(null);
   inspectorPinned = $state(false);
@@ -75,6 +77,11 @@ class LumenUiStore {
       const savedAnim = safeGetStorage(MODE_ANIMATION_STORAGE_KEY);
       if (savedAnim !== null) {
         this.modeAnimationEnabled = savedAnim === 'true';
+      }
+
+      const savedPopupViewer = safeGetStorage(POPUP_VIEWER_STORAGE_KEY);
+      if (savedPopupViewer !== null) {
+        this.popupViewerEnabled = savedPopupViewer === 'true';
       }
 
       this.#applyDomAttribute(this.mode);
@@ -171,6 +178,11 @@ class LumenUiStore {
   setModeAnimationEnabled(enabled: boolean) {
     this.modeAnimationEnabled = enabled;
     safeSetStorage(MODE_ANIMATION_STORAGE_KEY, String(enabled));
+  }
+
+  setPopupViewerEnabled(enabled: boolean) {
+    this.popupViewerEnabled = enabled;
+    safeSetStorage(POPUP_VIEWER_STORAGE_KEY, String(enabled));
   }
 
   toggleInspectorPin() {

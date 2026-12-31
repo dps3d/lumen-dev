@@ -20,6 +20,15 @@ export interface Faces {
   boundingBoxY2: number;
 }
 
+export interface ViewerOriginRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  assetId: string;
+  timestamp: number;
+}
+
 const createDefaultZoomState = (): ZoomImageWheelState => ({
   currentRotation: 0,
   currentZoom: 1,
@@ -40,6 +49,7 @@ export type Events = {
 class AssetViewerManager extends BaseEventManager<Events> {
   #zoomState = $state(createDefaultZoomState());
   #animationFrameId: number | null = null;
+  #originRect: ViewerOriginRect | null = null;
 
   imgRef = $state<HTMLImageElement | undefined>();
   imageLoaderStatus = $state<ImageLoaderStatus | undefined>();
@@ -262,6 +272,29 @@ class AssetViewerManager extends BaseEventManager<Events> {
 
   showAssetViewer(show: boolean) {
     this.#viewState = show;
+  }
+
+  setOriginRect(assetId: string, rect: DOMRect) {
+    if (rect.width <= 0 || rect.height <= 0) {
+      return;
+    }
+    this.#originRect = {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      assetId,
+      timestamp: performance.now(),
+    };
+  }
+
+  consumeOriginRect(assetId: string): ViewerOriginRect | null {
+    const rect = this.#originRect;
+    this.#originRect = null;
+    if (!rect || rect.assetId !== assetId || performance.now() - rect.timestamp >= 2500) {
+      return null;
+    }
+    return rect;
   }
 }
 

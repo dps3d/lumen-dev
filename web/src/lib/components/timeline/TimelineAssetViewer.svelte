@@ -6,6 +6,7 @@
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+  import { lumenUiStore } from '#lib/stores/lumen-ui.svelte.ts';
   import { websocketEvents } from '#lib/stores/websocket.ts';
   import { handlePromiseError } from '#lib/utils.ts';
   import { navigateToAsset } from '#lib/utils/asset-utils.ts';
@@ -94,7 +95,9 @@
   };
 
   const handleClose = async (assetId: string) => {
-    invisible = true;
+    if (!lumenUiStore.isStudio || !lumenUiStore.popupViewerEnabled) {
+      invisible = true;
+    }
     assetViewerManager.gridScrollTarget = { at: assetId };
     await navigate({
       targetRoute: 'current',

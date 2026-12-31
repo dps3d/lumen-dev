@@ -79,6 +79,13 @@
         />
       </Field>
 
+      <Field label={$t('lumen_popup_viewer')} description={$t('lumen_popup_viewer_description')}>
+        <Switch
+          checked={lumenUiStore.popupViewerEnabled}
+          onCheckedChange={(checked) => lumenUiStore.setPopupViewerEnabled(checked)}
+        />
+      </Field>
+
       <SettingsLanguageSelector showSettingDescription />
 
       <Field label={$t('use_browser_locale')} description={$t('use_browser_locale_description')}>
