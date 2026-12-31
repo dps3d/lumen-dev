@@ -5,6 +5,11 @@
   import { preloadManager } from '#lib/components/asset-viewer/PreloadManager.svelte.ts';
   import NextAssetAction from '#lib/components/asset-viewer/actions/NextAssetAction.svelte';
   import PreviousAssetAction from '#lib/components/asset-viewer/actions/PreviousAssetAction.svelte';
+  import {
+    computeFlipTransform,
+    computeUnscaledSurfaceRect,
+    findVisibleThumbnailRect,
+  } from '#lib/components/asset-viewer/lightbox-flip.ts';
   import { ProjectionType } from '#lib/constants.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -45,7 +50,7 @@
   } from '@immich/sdk';
   import { CommandPaletteDefaultProvider, shortcuts } from '@immich/ui';
   import { type MutationMeta } from '@tanstack/svelte-query';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import type { SwipeCustomEvent } from 'svelte-gestures';
   import { t } from 'svelte-i18n';
   import { fly } from 'svelte/transition';
@@ -208,6 +213,7 @@
   let isExpandedToFullscreen = $state(false);
   let isClosing = $state(false);
   let isAnimating = $state(false);
+  let isDestroyed = false;
   let backdropElement = $state<HTMLElement>();
   let viewerSurfaceElement = $state<HTMLElement>();
   let backdropPointerDown = false;
@@ -239,41 +245,17 @@
     isAnimating = false;
   };
 
-  const findVisibleThumbnailRect = (assetId: string): DOMRect | null => {
-    const candidates = document.querySelectorAll<HTMLElement>(
-      `[data-thumbnail-focus-container][data-asset="${CSS.escape(assetId)}"]`,
-    );
-    for (const candidate of candidates) {
-      if (candidate.closest('#immich-asset-viewer')) {
-        continue;
+  const trackAnimations = (animations: Animation[]): Promise<PromiseSettledResult<Animation>[]> => {
+    activeAnimations = animations;
+    isAnimating = true;
+    const settled = Promise.allSettled(animations.map((animation) => animation.finished));
+    void settled.then(() => {
+      if (activeAnimations === animations) {
+        activeAnimations = [];
+        isAnimating = false;
       }
-      const rect = candidate.getBoundingClientRect();
-      if (
-        rect.width > 0 &&
-        rect.height > 0 &&
-        rect.bottom > 0 &&
-        rect.top < window.innerHeight &&
-        rect.right > 0 &&
-        rect.left < window.innerWidth
-      ) {
-        return rect;
-      }
-    }
-    return null;
-  };
-
-  const computeFlipTransform = (
-    originRect: { left: number; top: number; width: number; height: number },
-    targetRect: DOMRect,
-  ) => {
-    const dx = originRect.left + originRect.width / 2 - (targetRect.left + targetRect.width / 2);
-    const dy = originRect.top + originRect.height / 2 - (targetRect.top + targetRect.height / 2);
-    const ratio = Math.min(
-      originRect.width / Math.max(targetRect.width, 1),
-      originRect.height / Math.max(targetRect.height, 1),
-    );
-    const scale = Math.min(Math.max(ratio, 0.2), 0.88);
-    return `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`;
+    });
+    return settled;
   };
 
   const runOpenAnimation = () => {
@@ -282,7 +264,6 @@
     }
 
     cancelAnimations();
-    isAnimating = true;
 
     const originRect = assetViewerManager.consumeOriginRect(asset.id) ?? findVisibleThumbnailRect(asset.id);
     const targetRect = viewerSurfaceElement.getBoundingClientRect();
@@ -318,18 +299,11 @@
       );
     }
 
-    activeAnimations = openAnimations;
-
-    void Promise.allSettled(openAnimations.map((animation) => animation.finished)).then(() => {
-      if (activeAnimations === openAnimations) {
-        activeAnimations = [];
-        isAnimating = false;
-      }
-    });
+    void trackAnimations(openAnimations);
   };
 
   const requestClose = async (targetAssetId: string) => {
-    if (isClosing || !onClose) {
+    if (isClosing || isDestroyed || !onClose) {
       return;
     }
 
@@ -340,7 +314,6 @@
 
     isClosing = true;
     cancelAnimations();
-    isAnimating = true;
 
     const startOffsetY = dragOffsetY;
     const startTransform = dragSurfaceTransform ?? 'translate3d(0, 0, 0) scale(1)';
@@ -348,12 +321,7 @@
     const destRect =
       findVisibleThumbnailRect(asset.id) ??
       (stack?.primaryAssetId ? findVisibleThumbnailRect(stack.primaryAssetId) : null);
-    const surfaceRect = viewerSurfaceElement.getBoundingClientRect();
-    const baseWidth = viewerSurfaceElement.offsetWidth;
-    const baseHeight = viewerSurfaceElement.offsetHeight;
-    const baseCenterX = surfaceRect.left + surfaceRect.width / 2;
-    const baseCenterY = surfaceRect.top + surfaceRect.height / 2 - startOffsetY;
-    const baseRect = new DOMRect(baseCenterX - baseWidth / 2, baseCenterY - baseHeight / 2, baseWidth, baseHeight);
+    const baseRect = computeUnscaledSurfaceRect(viewerSurfaceElement, startOffsetY);
 
     dragOffsetY = 0;
 
@@ -392,10 +360,10 @@
       );
     }
 
-    activeAnimations = closeAnimations;
-
-    await Promise.allSettled(closeAnimations.map((animation) => animation.finished));
-    isAnimating = false;
+    await trackAnimations(closeAnimations);
+    if (isDestroyed) {
+      return;
+    }
     onClose(targetAssetId);
   };
 
@@ -489,20 +457,21 @@
     dragOffsetY = 0;
 
     if (!mediaQueryManager.reducedMotion && viewerSurfaceElement) {
-      activeAnimations.push(
-        viewerSurfaceElement.animate(
-          [{ transform: startTransform }, { transform: 'translate3d(0, 0, 0) scale(1, 1)' }],
-          { duration: 180, easing: 'cubic-bezier(0.2, 0.9, 0.2, 1)' },
-        ),
-      );
+      const springAnimations: Animation[] = [
+        viewerSurfaceElement.animate([{ transform: startTransform }, { transform: 'translate3d(0, 0, 0) scale(1)' }], {
+          duration: 180,
+          easing: 'cubic-bezier(0.2, 0.9, 0.2, 1)',
+        }),
+      ];
       if (backdropElement) {
-        activeAnimations.push(
+        springAnimations.push(
           backdropElement.animate([{ opacity: startBackdropOpacity }, { opacity: 1 }], {
             duration: 180,
             easing: 'ease-out',
           }),
         );
       }
+      void trackAnimations(springAnimations);
     }
   };
 
@@ -518,9 +487,43 @@
     }
   };
 
-  const handleTogglePopupExpand = () => {
+  const handleTogglePopupExpand = async () => {
+    if (isClosing || isDestroyed) {
+      return;
+    }
+
     cancelAnimations();
+    const beforeRect = viewerSurfaceElement?.getBoundingClientRect();
     isExpandedToFullscreen = !isExpandedToFullscreen;
+
+    if (!beforeRect || mediaQueryManager.reducedMotion || !viewerSurfaceElement) {
+      return;
+    }
+
+    await tick();
+    if (isDestroyed || isClosing || !viewerSurfaceElement) {
+      return;
+    }
+
+    const afterRect = viewerSurfaceElement.getBoundingClientRect();
+    if (afterRect.width <= 0 || afterRect.height <= 0) {
+      return;
+    }
+
+    const dx = beforeRect.left + beforeRect.width / 2 - (afterRect.left + afterRect.width / 2);
+    const dy = beforeRect.top + beforeRect.height / 2 - (afterRect.top + afterRect.height / 2);
+    const sx = beforeRect.width / afterRect.width;
+    const sy = beforeRect.height / afterRect.height;
+
+    void trackAnimations([
+      viewerSurfaceElement.animate(
+        [
+          { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})` },
+          { transform: 'translate3d(0, 0, 0) scale(1, 1)' },
+        ],
+        { duration: 200, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+      ),
+    ]);
   };
 
   onMount(() => {
@@ -551,6 +554,7 @@
   });
 
   onDestroy(() => {
+    isDestroyed = true;
     cancelAnimations();
     assetViewerManager.resetPanelState();
     syncAssetViewerOpenClass(false);
@@ -572,6 +576,9 @@
 
   const tracker = new InvocationTracker();
   const navigateAsset = (order?: 'previous' | 'next') => {
+    if (isClosing) {
+      return;
+    }
     if (!order) {
       if ($slideshowState === SlideshowState.PlaySlideshow) {
         order = $slideshowNavigation === SlideshowNavigation.AscendingOrder ? 'previous' : 'next';
@@ -769,6 +776,7 @@
       showNavigation &&
       !assetViewerManager.isShowEditor &&
       !assetViewerManager.isFaceEditMode &&
+      !isClosing &&
       !!previousAsset,
   );
   const showNextAction = $derived(
@@ -776,6 +784,7 @@
       showNavigation &&
       !assetViewerManager.isShowEditor &&
       !assetViewerManager.isFaceEditMode &&
+      !isClosing &&
       !!nextAsset,
   );
 
@@ -1071,10 +1080,6 @@
 <style>
   #immich-asset-viewer {
     contain: layout;
-  }
-
-  [data-testid='viewer-surface'] {
-    contain: layout paint style;
   }
 
   .horizontal-scrollbar::-webkit-scrollbar {
