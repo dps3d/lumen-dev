@@ -62,7 +62,7 @@
 <nav
   aria-label={$t('primary')}
   data-sveltekit-preload-data="hover"
-  class="fixed right-0 bottom-0 left-0 z-30 w-full max-w-full overflow-hidden border-t pb-[env(safe-area-inset-bottom)] backdrop-blur-xl transition-transform duration-300 ease-out sidebar:hidden {hidden
+  class="fixed inset-x-0 bottom-0 z-30 w-full max-w-full overflow-hidden border-t ps-[env(safe-area-inset-left)] pe-[env(safe-area-inset-right)] pb-[max(var(--safe-area-bottom),0.75rem)] backdrop-blur-xl transition-transform duration-300 ease-out sidebar:hidden {hidden
     ? 'translate-y-full'
     : 'translate-y-0'} {lumenUiStore.isCinema
     ? 'border-zinc-900 bg-white/92 dark:bg-black/90'

@@ -140,6 +140,9 @@
     /* Used by layouts to ensure proper spacing between navbar and content (Cinema compact header as default) */
     --navbar-height: 3.5rem;
     --navbar-height-md: 3.25rem;
+    --safe-area-top: env(safe-area-inset-top, 0px);
+    --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+    --mobile-bottom-nav-height: calc(3.5rem + max(var(--safe-area-bottom), 0.75rem));
   }
 
   :root.dark {

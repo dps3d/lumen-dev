@@ -85,7 +85,7 @@
 
 <nav
   id="dashboard-navbar"
-  class="h-(--navbar-height) w-full max-w-full overflow-x-clip text-sm max-md:h-(--navbar-height-md)"
+  class="h-[calc(var(--navbar-height)+var(--safe-area-top))] w-full max-w-full overflow-x-clip pt-(--safe-area-top) text-sm max-md:h-[calc(var(--navbar-height-md)+var(--safe-area-top))]"
 >
   <SkipLink text={$t('skip_to_content')} />
   <div

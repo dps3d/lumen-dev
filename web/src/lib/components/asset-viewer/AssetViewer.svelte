@@ -862,7 +862,7 @@
       isPopupDesktop
         ? 'h-[90dvh] w-[min(90vw,calc(100vw-136px))] grid-rows-[56px_1fr] rounded-2xl border border-white/12 bg-neutral-950 shadow-[0_24px_80px_rgba(0,0,0,0.72)]'
         : isPopupMobile
-          ? 'h-[96dvh] w-[96vw] grid-rows-[56px_1fr] rounded-2xl border border-white/10 bg-neutral-950 shadow-[0_16px_48px_rgba(0,0,0,0.7)]'
+          ? 'h-[96dvh] max-h-[calc(100dvh-var(--safe-area-top)-var(--safe-area-bottom)-1rem)] w-[96vw] grid-rows-[56px_1fr] rounded-2xl border border-white/10 bg-neutral-950 shadow-[0_16px_48px_rgba(0,0,0,0.7)]'
           : 'size-full grid-rows-[64px_1fr] bg-black',
     ]}
     style:transform={dragSurfaceTransform}

@@ -5,8 +5,8 @@
   import { lumenUiStore } from '#lib/stores/lumen-ui.svelte.ts';
   import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
   import { sidebarStore } from '#lib/stores/sidebar.svelte.ts';
-  import { page } from '$app/state';
   import { onMount, untrack, type Snippet } from 'svelte';
+  import { page } from '$app/state';
 
   interface Props {
     ariaLabel?: string;
@@ -73,7 +73,7 @@
   })}
   {@attach focusTrap({ active: isMobileExpanded })}
 >
-  <div class="flex h-max min-h-full flex-col gap-1 pe-6">
+  <div class="flex h-max min-h-full flex-col gap-1 pe-6 pb-[calc(var(--mobile-bottom-nav-height)+1rem)] sidebar:pb-0">
     {@render children?.()}
   </div>
 </nav>

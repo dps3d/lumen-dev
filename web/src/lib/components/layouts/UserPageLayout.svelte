@@ -117,9 +117,11 @@
   <div
     tabindex="-1"
     class="relative z-0 grid grid-cols-[--spacing(0)_auto] overflow-hidden sidebar:grid-cols-[--spacing(64)_auto]
-      {hideNavbar ? 'h-dvh' : 'h-[calc(100dvh-var(--navbar-height))] max-md:h-[calc(100dvh-var(--navbar-height-md))]'}
-      {hideNavbar ? 'pt-(--navbar-height)' : ''}
-      {hideNavbar ? 'max-md:pt-(--navbar-height-md)' : ''}"
+      {hideNavbar
+      ? 'h-dvh'
+      : 'h-[calc(100dvh-var(--navbar-height)-var(--safe-area-top))] max-md:h-[calc(100dvh-var(--navbar-height-md)-var(--safe-area-top))]'}
+      {hideNavbar ? 'pt-[calc(var(--navbar-height)+var(--safe-area-top))]' : ''}
+      {hideNavbar ? 'max-md:pt-[calc(var(--navbar-height-md)+var(--safe-area-top))]' : ''}"
   >
     {#if sidebar}
       {@render sidebar()}

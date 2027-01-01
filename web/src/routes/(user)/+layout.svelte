@@ -180,7 +180,9 @@
         {reserveSidebarColumn
         ? 'grid-cols-[0px_1fr_auto] sidebar:grid-cols-[16rem_1fr_auto]'
         : 'grid-cols-[0px_1fr_auto]'}
-        {isHeaderAutoHidden ? 'pt-0' : 'pt-(--navbar-height) max-md:pt-(--navbar-height-md)'}"
+        {isHeaderAutoHidden
+        ? 'pt-(--safe-area-top)'
+        : 'pt-[calc(var(--navbar-height)+var(--safe-area-top))] max-md:pt-[calc(var(--navbar-height-md)+var(--safe-area-top))]'}"
     >
       {#if userLayoutStore.customSidebar}
         {@render userLayoutStore.customSidebar()}
@@ -198,7 +200,11 @@
         ></div>
       {/if}
 
-      <main class="relative min-w-0 {isHeaderAutoHidden || userLayoutStore.hideNavbar ? '' : 'pb-14 sidebar:pb-0'}">
+      <main
+        class="relative min-w-0 {isHeaderAutoHidden || userLayoutStore.hideNavbar
+          ? ''
+          : 'pb-(--mobile-bottom-nav-height) sidebar:pb-0'}"
+      >
         {@render children?.()}
       </main>
 
