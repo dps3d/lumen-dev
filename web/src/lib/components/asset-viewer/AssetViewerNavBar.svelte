@@ -95,52 +95,61 @@
 
 <div
   class={[
-    'relative isolate flex place-items-center justify-between drop-shadow-[0_0_1px_rgba(0,0,0,0.4)] transition-transform duration-200',
+    'relative flex place-items-center justify-between transition-transform duration-200',
     compact ? 'h-14 px-2.5' : 'h-16 px-3',
   ]}
 >
   <div
     class={[
-      'pointer-events-none absolute inset-x-0 top-0 -z-10 bg-black/40 mask-smoothstep-to-bottom',
+      'pointer-events-none absolute inset-x-0 top-0 z-0 bg-black/40 mask-smoothstep-to-bottom',
       compact ? 'h-20' : 'h-24',
     ]}
   ></div>
-  <div class="dark">
+  <div class="dark relative z-10 drop-shadow-[0_0_1px_rgba(0,0,0,0.4)]">
     <ActionButton action={Close} />
   </div>
 
   <div
-    class="dark -m-1 flex items-center gap-2 overflow-x-auto p-1 *:shrink-0"
+    class="dark relative z-10 -m-1 flex items-center gap-2 overflow-x-auto p-1 *:shrink-0"
     data-testid="asset-viewer-navbar-actions"
   >
-    {#if assetViewerManager.isImageLoading}
-      <Tooltip text={$t('loading')}>
-        {#snippet child({ props })}
-          <div {...props} role="status" aria-label={$t('loading')}>
-            <LoadingDots class="me-1" />
-          </div>
-        {/snippet}
-      </Tooltip>
-    {/if}
-    <ActionButton action={Cast} />
-    <ActionButton action={Actions.Share} />
-    <ActionButton action={Actions.Offline} />
-    <ActionButton action={Actions.ZoomIn} />
-    <ActionButton action={Actions.ZoomOut} />
-    <ActionButton action={TogglePopupFullscreen} />
-    <ActionButton action={Actions.PlayMotionPhoto} />
-    <ActionButton action={Actions.StopMotionPhoto} />
-    <ActionButton action={Actions.Copy} />
-    <ActionButton action={Actions.SharedLinkDownload} />
-    <ActionButton action={Actions.Info} />
-    <ActionButton action={Actions.Favorite} />
-    <ActionButton action={Actions.Unfavorite} />
-    <ActionButton action={Actions.Edit} />
-    <ActionButton action={Actions.Trash} />
-    <ActionButton action={Actions.PermanentlyDelete} />
+    <div class="flex items-center gap-2 drop-shadow-[0_0_1px_rgba(0,0,0,0.4)] *:shrink-0">
+      {#if assetViewerManager.isImageLoading}
+        <Tooltip text={$t('loading')}>
+          {#snippet child({ props })}
+            <div {...props} role="status" aria-label={$t('loading')}>
+              <LoadingDots class="me-1" />
+            </div>
+          {/snippet}
+        </Tooltip>
+      {/if}
+      <ActionButton action={Cast} />
+      <ActionButton action={Actions.Share} />
+      <ActionButton action={Actions.Offline} />
+      <ActionButton action={Actions.ZoomIn} />
+      <ActionButton action={Actions.ZoomOut} />
+      <ActionButton action={TogglePopupFullscreen} />
+      <ActionButton action={Actions.PlayMotionPhoto} />
+      <ActionButton action={Actions.StopMotionPhoto} />
+      <ActionButton action={Actions.Copy} />
+      <ActionButton action={Actions.SharedLinkDownload} />
+      <ActionButton action={Actions.Info} />
+      <ActionButton action={Actions.Favorite} />
+      <ActionButton action={Actions.Unfavorite} />
+      <ActionButton action={Actions.Edit} />
+      <ActionButton action={Actions.Trash} />
+      <ActionButton action={Actions.PermanentlyDelete} />
+    </div>
 
     {#if !sharedLink}
-      <ButtonContextMenu direction="left" align="top-right" color="secondary" title={$t('more')} icon={mdiDotsVertical}>
+      <ButtonContextMenu
+        direction="left"
+        align="top-right"
+        color="secondary"
+        buttonClass="drop-shadow-[0_0_1px_rgba(0,0,0,0.4)]"
+        title={$t('more')}
+        icon={mdiDotsVertical}
+      >
         <ActionMenuItem action={Actions.PlaySlideshow} />
 
         <ActionMenuItem action={Actions.Download} />
